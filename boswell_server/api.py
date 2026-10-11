@@ -71,6 +71,8 @@ def gpu() -> str:
 app = FastAPI(title="Boswell Server", version=__version__)
 from .llm import router as llm_router  # noqa: E402  (AI on this computer: Ollama behind /v1/chat/completions)
 app.include_router(llm_router)
+from .media import router as media_router, key as media_key  # noqa: E402  (is a voice a TV? TypeSafe's Jev)
+app.include_router(media_router)
 
 
 def _key(authorization: str | None) -> dict:
@@ -87,7 +89,8 @@ def health():
     return {"name": "Boswell Server", "version": __version__,
             "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
             "voice_models": list(VOICE_MODELS), "asr": "parakeet-tdt-0.6b-v3", "diarization": "pyannote-community-1",
-            "backup": 2}   # 2: incremental backups (POST /v1/backup/start)
+            "backup": 2,   # 2: incremental backups (POST /v1/backup/start)
+            "media": 1 if media_key() else 0}   # 1: POST /v1/media/judge answers (a TypeSafe key is set)
 
 
 LOOPBACK = ("127.0.0.1", "::1", "::ffff:127.0.0.1")

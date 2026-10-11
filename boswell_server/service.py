@@ -9,14 +9,18 @@ from pathlib import Path
 UNIT = "boswell-server"
 # Settings that change where the server listens or keeps things, carried into the unit if set here.
 PASS_ON = ("BOSWELL_PORT", "BOSWELL_SERVER_DATA", "BOSWELL_SERVER_MODELS", "HF_HOME")
+# The connector's (boswell_server.connector): where it listens, its public address, and the owner's time zone.
+CONNECTOR = "boswell-connector"
+CONNECTOR_PASS_ON = ("BOSWELL_SERVER_DATA", "BOSWELL_CONNECTOR_PORT", "BOSWELL_CONNECTOR_URL", "BOSWELL_CONNECTOR_REFRESH",
+                     "BOSWELL_CONNECTOR_REDIRECT_HOSTS", "BOSWELL_OWNER_NAME", "BOSWELL_TZ", "TZ")
 
 
 def unit_path(name: str = UNIT) -> Path:
     return Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "systemd" / "user" / f"{name}.service"
 
 
-def unit_text(host: str = "0.0.0.0", name: str = UNIT) -> str:
-    """The unit: this virtual environment's `boswell-server serve`, from this checkout."""
+def unit_text(host: str = "0.0.0.0", name: str = UNIT, connector: bool = False) -> str:
+    """The unit: this virtual environment's `boswell-server serve` (or `connector serve`), from this checkout."""
     exe = Path(sys.prefix) / "bin" / "boswell-server"
     repo = Path(__file__).resolve().parents[1]
     workdir = repo if (repo / "pyproject.toml").exists() else Path.home()
@@ -24,15 +28,18 @@ def unit_text(host: str = "0.0.0.0", name: str = UNIT) -> str:
     # themselves, and the sound-tagging helper sets its own LD_LIBRARY_PATH (pipeline.SpeechHelper).
     env = {"PYTHONUNBUFFERED": "1", "TORCHINDUCTOR_COMPILE_THREADS": "1",
            "PATH": f"{exe.parent}:/usr/local/bin:/usr/bin:/bin"}   # tailscale, for the address
-    env |= {k: os.environ[k] for k in PASS_ON if os.environ.get(k)}
+    env |= {k: os.environ[k] for k in (CONNECTOR_PASS_ON if connector else PASS_ON) if os.environ.get(k)}
     lines = "\n".join(f'Environment="{k}={v}"' for k, v in env.items())
+    what = "Boswell connector (read-only MCP over the phone's backups, on 127.0.0.1)" if connector \
+        else "Boswell Server (home processing for Boswell Phone)"
+    run = "connector serve" if connector else f"serve --host {host}"
     return f"""[Unit]
-Description=Boswell Server (home processing for Boswell Phone)
+Description={what}
 
 [Service]
 Type=simple
 WorkingDirectory={workdir}
-ExecStart={exe} serve --host {host}
+ExecStart={exe} {run}
 {lines}
 Restart=on-failure
 RestartSec=10
@@ -61,19 +68,21 @@ def state(name: str = UNIT) -> str:
     return f"installed, {q('is-enabled')}, {q('is-active')}"
 
 
-def install(host: str = "0.0.0.0", name: str = UNIT):
+def install(host: str = "0.0.0.0", name: str = UNIT, connector: bool = False):
     from .config import PORT
     from .local import running
     path = unit_path(name)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(unit_text(host, name))
+    path.write_text(unit_text(host, name, connector))
     print(f"wrote {path}")
     _run("systemctl", "--user", "daemon-reload")
+    if connector:
+        from .connector import PORT
     busy = running(PORT)
     if busy:
         # Started now, it couldn't have the port and would only keep retrying.
         _run("systemctl", "--user", "enable", name)
-        who = "another Boswell Server (a terminal?)" if busy == "boswell" else "another program"
+        who = "another Boswell Server (a terminal?)" if busy == "boswell" and not connector else "another program (a connector in a terminal?)"
         print(f"\nPort {PORT} is in use by {who}, so the service is enabled but not started.\n"
               f"Stop that one, then:  systemctl --user start {name}")
     else:
@@ -83,7 +92,7 @@ def install(host: str = "0.0.0.0", name: str = UNIT):
     if not _run("loginctl", "enable-linger", user) and shutil.which("sudo"):
         _run("sudo", "-n", "loginctl", "enable-linger", user)
     print(f"\nService: {state(name)}. It starts at boot, without anyone logging in.\n"
-          f"Logs: journalctl --user -u {name} -f    Screen: boswell-server (it attaches to the service)")
+          f"Logs: journalctl --user -u {name} -f" + ("" if connector else "    Screen: boswell-server (it attaches to the service)"))
 
 
 def uninstall(name: str = UNIT):

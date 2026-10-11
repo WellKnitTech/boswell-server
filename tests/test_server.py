@@ -49,7 +49,7 @@ def test_local_status_is_for_this_computer_only():
     here = TestClient(api.app, base_url="http://127.0.0.1:8765", client=("127.0.0.1", 5000))
     assert TestClient(api.app, base_url="http://127.0.0.1:8765", client=("100.64.0.7", 5000)).get("/v1/local/status").status_code == 403
     # `tailscale serve` connects from 127.0.0.1 too: its Host and its headers give it away.
-    proxied = TestClient(api.app, base_url="https://kubuntu.tail6f2378.ts.net", client=("127.0.0.1", 5000))
+    proxied = TestClient(api.app, base_url="https://home.example-tailnet.ts.net", client=("127.0.0.1", 5000))
     assert proxied.get("/v1/local/status").status_code == 403
     for h in ({"X-Forwarded-For": "100.64.0.7"}, {"Forwarded": "for=100.64.0.7"}, {"Tailscale-User-Login": "someone@example.com"}):
         assert here.get("/v1/local/status", headers=h).status_code == 403, h

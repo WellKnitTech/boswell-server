@@ -1,6 +1,7 @@
-"""boswell-server [screen | serve | pair | install-service | uninstall-service | fetch-models | doctor]"""
+"""boswell-server [screen | serve | pair | install-service | uninstall-service | fetch-models | doctor | connector …]"""
 import argparse
 import json
+import os
 import sys
 import tarfile
 import time
@@ -69,13 +70,38 @@ def pair():
     print(f"\n{base_url()}   code {code}   (once, for 10 minutes; the server must be running)")
 
 
+def typesafe_key(action: str | None):
+    """Save the TypeSafe key for the TV check (media.py): typed in (not shown), or `from-env` (TYPESAFE_API_KEY)."""
+    import getpass
+    from . import media
+    if action == "from-env":
+        value = os.environ.get("TYPESAFE_API_KEY", "")
+    elif action:
+        sys.exit("usage: boswell-server typesafe-key [from-env]")
+    else:
+        value = getpass.getpass("TypeSafe API key (not shown): ") if sys.stdin.isatty() else sys.stdin.readline()
+    if not value.strip():
+        sys.exit("No key given; nothing saved.")
+    media.save_key(value)
+    print(f"Saved to {media.KEY_FILE} (only you can read it). Restart the server to use it: "
+          "systemctl --user restart boswell-server")
+
+
 def main():
     ap = argparse.ArgumentParser(prog="boswell-server", description="Home processing server for Boswell Phone")
     ap.add_argument("command", nargs="?", default="screen",
-                    choices=["screen", "serve", "pair", "install-service", "uninstall-service", "fetch-models", "doctor"])
+                    choices=["screen", "serve", "pair", "install-service", "uninstall-service", "fetch-models", "doctor", "connector",
+                             "typesafe-key"])
+    ap.add_argument("action", nargs="?", help="connector: serve, status, passphrase, rotate-passphrase, token, revoke, audit, "
+                                                "reindex, install-service, uninstall-service")
+    ap.add_argument("-n", type=int, default=40, help="connector audit: how many lines")
     ap.add_argument("--host", default="0.0.0.0")
     ap.add_argument("--unit", default="boswell-server", help=argparse.SUPPRESS)   # another unit name, for testing
     a = ap.parse_args()
+    if a.command == "connector":
+        # Its own process, apart from the phone's server: loads no models.
+        from .connector.cli import run
+        return run(a.action, a.n)
     if a.command in ("serve", "screen"):
         from .local import running
         busy = running()
@@ -95,6 +121,8 @@ def main():
         doctor()
     elif a.command == "pair":
         pair()
+    elif a.command == "typesafe-key":
+        typesafe_key(a.action)
     elif a.command == "serve":
         import logging
         import threading

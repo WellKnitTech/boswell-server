@@ -100,6 +100,29 @@ Settings: `BOSWELL_LLM_MODEL` (default `gemma4:e4b`), `BOSWELL_LLM_THINK` (`none
 `BOSWELL_LLM_KEEP_ALIVE` (how long the model stays loaded after an answer, `10m`),
 `BOSWELL_OLLAMA` (`http://127.0.0.1:11434`).
 
+### Spotting TV, video and radio
+
+The phone can ask here whether a voice nobody has named is someone in the room or a device
+(a TV, YouTube, the radio): it sends the voice's lines with the conversation around them, and
+the server asks [TypeSafe](https://typesafe.ai)'s Jev (`POST /v1/media/judge`). This one does
+leave the house: those lines go to TypeSafe. Voices it's sure about (80% or more) the phone marks
+as TV, video or radio; from 50% it suggests it on the voice. Device → Home server → "Spot TV,
+video and radio" turns it off.
+
+Measured on 208 voices from a real archive: every voice it put at 50% or more was a device (67
+of 67), and it found about 60% of them; the rest, mostly hosts chatting casually, it calls live
+with confidence. It can't tell a TV from YouTube or the radio. A check costs about $0.00007.
+
+It needs a TypeSafe key, kept in `~/.local/share/boswell-server/typesafe.key` (only you can read it):
+
+```sh
+boswell-server typesafe-key            # type it in (not shown)
+boswell-server typesafe-key from-env   # or take TYPESAFE_API_KEY from this shell
+systemctl --user restart boswell-server
+```
+
+`BOSWELL_JEV_MODEL` picks the model (default `jev-latest`).
+
 ## The API
 
 | | |
@@ -109,6 +132,8 @@ Settings: `BOSWELL_LLM_MODEL` (default `gemma4:e4b`), `BOSWELL_LLM_THINK` (`none
 | `POST /v1/analyze?voice_model=…` | one recording (Ogg Opus or WAV) → words, speakers with turns and voiceprints, sounds |
 | `POST /v1/chat/completions` | the assistant's AI, answered by Ollama here (OpenAI format, with tools) |
 | `GET /v1/llm` | is the local AI available, which model |
+| `POST /v1/media/judge` `{items}` | voices (each: its lines by letter, which letter it is, the sounds heard) → how likely each is a TV, video or radio (TypeSafe's Jev) |
+| `GET /v1/media` | can it answer (a TypeSafe key is set) |
 | `POST /v1/backup/start` `{files}` | the phone's daily backup, incremental: its whole file list (path, size, sha256) → the files this server doesn't have yet |
 | `POST /v1/backup/blobs` | those files, streamed (each: 8-byte length, the bytes, their sha256); each is checked before it's kept |
 | `POST /v1/backup/finish` `{session}` | the backup's manifest, written once every file it lists is here |
@@ -124,11 +149,84 @@ file no kept backup lists is deleted. A day's backup sends only what changed: wi
 The phone assembles its transcript from these exactly as it does from its own models, and
 matches the voiceprints against its own people.
 
+## The connector (an AI assistant reads your lifelog)
+
+A separate, **read-only** [MCP](https://modelcontextprotocol.io) server that lets an AI assistant in
+the cloud, such as Meta's Muse, read what Boswell has recorded. Muse runs in Meta's cloud, so with the
+connector on, your transcripts leave the house for Meta every time Muse asks for them. It runs as its
+own process on `127.0.0.1:8770`, apart from the phone's server, and is public only while Tailscale
+Funnel passes it on.
+
+**What it gives the assistant.** The data comes from the phone's newest daily backup here (never the
+backup itself; the connector builds its own index, `~/.local/share/boswell-server/connector/index.db`,
+and builds it again within 10 minutes of a newer backup arriving):
+
+| Tool | |
+|---|---|
+| `search_conversations(query, person?, start_date?, end_date?)` | full-text search over everything said: lines with conversation id, time and speaker, plus matching titles and summaries |
+| `get_day(date)` | a day's conversations: time span, people, title, summary, first words |
+| `get_conversation(conversation_id, offset, limit)` | a whole transcript, every line with its time and speaker, a page at a time |
+| `recent_conversations(days)` | the latest conversations |
+| `list_people()`, `get_person(name_or_id)` | who's named; one person's conversations, how often you talk, life facts about them |
+| `list_todos(include_done)` | the to-do list |
+| `list_memories(person?, query?)`, `assistant_history()` | the assistant's life facts and logs; questions asked to Boswell and its answers |
+| `stats(start_date?, end_date?)` | talk time per person, conversations per day |
+
+Conversations are grouped and speakers named as the phone does: a new conversation after 60 seconds
+without speech; named people by name, "Unknown voice #N" for a recurring voice nobody named,
+"TV / media" for a TV voice, "Boswell" for the assistant's own spoken answers. Audio is never served,
+and there's nothing else: any other path is a 404.
+
+**Who can read.** Every request needs a token. An assistant gets one by OAuth 2.1 with PKCE, as the
+MCP authorization spec describes (`/.well-known/oauth-protected-resource`,
+`/.well-known/oauth-authorization-server`, dynamic client registration). Muse can also use the client
+id `muse`, known in advance. Approving a connection takes the **approval passphrase**, typed on the
+connector's own page. Access tokens last an hour, and refresh tokens 30 days, replaced on each use.
+Tokens are stored only as hashes. A client that can only send a fixed header can use the **static
+token** instead. Five wrong passphrases from one address lock it out for 15 minutes, and ten from
+anywhere in an hour lock out everyone until the hour is up. Requests are rate-limited and kept small.
+Every tool call is written to an audit log: when, from where, which tool and arguments, and how much
+came back.
+
+```bash
+uv run boswell-server connector install-service    # systemd user service boswell-connector, on 127.0.0.1:8770
+uv run boswell-server connector status             # the index, the service, tokens
+uv run boswell-server connector passphrase         # the approval passphrase (made on first use)
+uv run boswell-server connector rotate-passphrase  # a new one; also clears lockouts
+uv run boswell-server connector token              # the static bearer token
+uv run boswell-server connector revoke             # every token revoked and a new static token: approve again
+uv run boswell-server connector audit -n 50        # the last 50 calls and approvals
+uv run boswell-server connector reindex            # build the index now
+```
+
+(`uv run boswell-connector …` does the same.) Secrets live in `~/.local/share/boswell-server/connector/`
+with mode 600, and are never logged. Logs: `journalctl --user -u boswell-connector -f`.
+
+**Turning it on and off.** Funnel, allowed for this computer on ports 443, 8443 and 10000, puts only
+the connector on the internet, at `https://<this computer>.<your tailnet>.ts.net:8443`:
+
+```bash
+sudo tailscale funnel --bg --https=8443 http://127.0.0.1:8770    # on
+sudo tailscale funnel --https=8443 off                           # off
+tailscale funnel status
+```
+
+The phone's server stays tailnet-only on 443. The address comes from this computer's Tailscale name; to use another, set
+`BOSWELL_CONNECTOR_URL` (it goes into the metadata and tokens) and run `install-service` again.
+
+**Adding it to Muse.** In Muse, add a custom connector with the server URL
+`https://<this computer>.<your tailnet>.ts.net:8443/mcp` (`connector status` prints it). If it asks for a client id, use `muse`; leave the secret
+empty. Muse sends you to the connector's page: type the passphrase and choose **Allow reading**. Only
+do that right after you started connecting yourself: whoever gets the page approved can read
+everything. If Muse asks for an API key or header instead, give it `Authorization: Bearer <token>`
+with the static token. To cut it off, run `connector revoke`, then turn Funnel off.
+
 ## The plan
 
 - **Private by design.** The phone reaches the server over [Tailscale](https://tailscale.com),
-  a private network between your own devices; nothing is exposed to the internet. Each phone
-  pairs once by scanning a QR code and authenticates every request with its own key.
+  a private network between your own devices; nothing is exposed to the internet (except the
+  connector, while Funnel is on). Each phone pairs once by scanning a QR code and authenticates
+  every request with its own key.
 - **The phone stays in charge.** People, names and voices live on the phone; the server returns
   transcripts in the phone's own format, with voiceprints the phone matches. When home is out
   of reach, the phone does the work itself.
