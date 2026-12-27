@@ -72,13 +72,14 @@ phone lets the phone reach it from anywhere.
 
 ### Optional remote speech recognition
 
-Set `BOSWELL_STT_URL` to use an OpenAI-compatible `/v1/audio/transcriptions` endpoint instead of loading Boswell's local NeMo ASR model. `BOSWELL_STT_MODEL` selects the model (default: `parakeet-tdt-v3:0.6b`). The provider must return word-level timestamps in `verbose_json`; responses without them are rejected rather than assigned guessed timings. The rest of the pipeline stays on this computer.
+Set `BOSWELL_STT_URL` to use an OpenAI-compatible `/v1/audio/transcriptions` endpoint instead of loading Boswell's local NeMo ASR model. `BOSWELL_STT_MODEL` selects the model (default: `parakeet-tdt-v3:0.6b`). By default, the provider must return word-level timestamps in `verbose_json`; responses without them are rejected. For providers that return only segment timestamps, set `BOSWELL_STT_SEGMENT_FALLBACK=1` to estimate word boundaries in proportion to each word's character count. These estimates are approximate, not forced alignment, and Boswell marks them in the engine description. The rest of the pipeline stays on this computer.
 
 For a local FastFlowLM slot on the same host, for example:
 
 ```bash
-BOSWELL_STT_URL=http://127.0.0.1:8088/v1/audio/transcriptions
-BOSWELL_STT_MODEL=parakeet-tdt-v3:0.6b
+export BOSWELL_STT_URL=http://127.0.0.1:8088/v1/audio/transcriptions
+export BOSWELL_STT_MODEL=r2t2:1.7b
+export BOSWELL_STT_SEGMENT_FALLBACK=1
 ```
 
 Set these before `install-service` so systemd receives them; rerun `install-service` to update an existing unit. With `BOSWELL_STT_URL` unset, existing local transcription is unchanged. A configured endpoint receives Omi audio, so use only a provider you trust; loopback keeps this example on the same computer.

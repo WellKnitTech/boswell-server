@@ -97,6 +97,7 @@ def test_remote_stt_rejects_responses_without_word_timestamps(monkeypatch):
     from boswell_server.pipeline import Engine
 
     monkeypatch.setenv("BOSWELL_STT_URL", "http://127.0.0.1:8088/v1/audio/transcriptions")
+    monkeypatch.setenv("BOSWELL_STT_SEGMENT_FALLBACK", "0")
     monkeypatch.setitem(sys.modules, "httpx", SimpleNamespace(post=lambda *a, **kw: SimpleNamespace(
         raise_for_status=lambda: None, json=lambda: {"text": "hello", "segments": [{"text": "hello"}]})))
     monkeypatch.setitem(sys.modules, "soundfile", SimpleNamespace(
@@ -104,6 +105,30 @@ def test_remote_stt_rejects_responses_without_word_timestamps(monkeypatch):
     with pytest.raises(RuntimeError, match="word-level timestamps"):
         Engine().transcribe(np.zeros(16_000, dtype=np.float32))
 
+
+def test_remote_stt_can_estimate_word_times_from_segments_when_enabled(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    import numpy as np
+    from boswell_server.pipeline import Engine
+
+    monkeypatch.setenv("BOSWELL_STT_URL", "http://127.0.0.1:8088/v1/audio/transcriptions")
+    monkeypatch.setenv("BOSWELL_STT_SEGMENT_FALLBACK", "1")
+    monkeypatch.setitem(sys.modules, "httpx", SimpleNamespace(post=lambda *a, **kw: SimpleNamespace(
+        raise_for_status=lambda: None, json=lambda: {"segments": [{"start": 1.0, "end": 3.0, "text": "Boswell NPU test."}]})))
+    monkeypatch.setitem(sys.modules, "soundfile", SimpleNamespace(
+        write=lambda file, audio, samplerate, format, subtype: file.write(b"wav")))
+
+    engine = Engine()
+    words = engine.transcribe(np.zeros(16_000, dtype=np.float32))
+
+    assert [word["text"] for word in words] == ["Boswell", "NPU", "test."]
+    assert words[0]["start"] == 1.0
+    assert words[0]["end"] == pytest.approx(round(1.0 + 2.0 * 7 / 15, 3))
+    assert words[1]["end"] == pytest.approx(round(1.0 + 2.0 * 10 / 15, 3))
+    assert words[-1]["end"] == 3.0
+    assert all(word["start"] <= word["end"] for word in words)
+    assert engine.remote_stt_timing_mode == "segment-estimated"
 
 
 def test_local_status_is_for_this_computer_only():
@@ -138,11 +163,13 @@ def test_the_service_runs_serve_from_this_venv(monkeypatch):
     monkeypatch.setenv("BOSWELL_PORT", "8799")
     monkeypatch.setenv("BOSWELL_STT_URL", "http://127.0.0.1:8088/v1/audio/transcriptions")
     monkeypatch.setenv("BOSWELL_STT_MODEL", "parakeet-tdt-v3:0.6b")
+    monkeypatch.setenv("BOSWELL_STT_SEGMENT_FALLBACK", "1")
     unit = service.unit_text()
     assert "/.venv/bin/boswell-server serve --host 0.0.0.0" in unit and "Restart=on-failure" in unit
     assert '"TORCHINDUCTOR_COMPILE_THREADS=1"' in unit and '"BOSWELL_PORT=8799"' in unit
     assert '"BOSWELL_STT_URL=http://127.0.0.1:8088/v1/audio/transcriptions"' in unit
     assert '"BOSWELL_STT_MODEL=parakeet-tdt-v3:0.6b"' in unit
+    assert '"BOSWELL_STT_SEGMENT_FALLBACK=1"' in unit
     assert "WantedBy=default.target" in unit
 
 
