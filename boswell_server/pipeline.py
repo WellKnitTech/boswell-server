@@ -276,7 +276,7 @@ class Engine:
             data = {"model": self.remote_stt_model, "response_format": "verbose_json",
                     "timestamp_granularities[]": "word"}
             if hotwords:
-                data["prompt"] = ", ".join(hotwords)
+                data["prompt"] = ", ".join(boost_phrases(hotwords)[:MAX_HOTWORDS])
             response = httpx.post(
                 self.remote_stt_url,
                 files={"file": ("audio.wav", wav.getvalue(), "audio/wav")},

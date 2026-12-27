@@ -79,13 +79,15 @@ def test_remote_stt_uses_word_timestamps(monkeypatch):
     engine = Engine()
     engine.asr = lambda: pytest.fail("remote STT must not load local NeMo")
 
-    assert engine.transcribe(np.zeros(16_000, dtype=np.float32), ("Omi",)) == [
+    hotwords = ("Omi", "L" * 61, *(f"term{i}" for i in range(400)))
+    assert engine.transcribe(np.zeros(16_000, dtype=np.float32), hotwords) == [
         {"text": "hello", "start": 0.1, "end": 0.4}
     ]
     assert captured["url"] == "http://127.0.0.1:8088/v1/audio/transcriptions"
     assert captured["data"]["model"] == "parakeet-tdt-v3:0.6b"
     assert captured["data"]["timestamp_granularities[]"] == "word"
-    assert captured["data"]["prompt"] == "Omi"
+    prompt_terms = captured["data"]["prompt"].split(", ")
+    assert len(prompt_terms) <= 300 and "L" * 61 not in prompt_terms
 
 
 def test_remote_stt_rejects_responses_without_word_timestamps(monkeypatch):
