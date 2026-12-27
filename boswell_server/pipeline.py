@@ -172,6 +172,8 @@ class Engine:
         self.lock = threading.Lock()
         self.provider = provider   # sherpa-onnx's CUDA build runs Parakeet and CED on the GPU
         self.asr_threads = asr_threads
+        self.remote_stt_url = os.getenv("BOSWELL_STT_URL")
+        self.remote_stt_model = os.getenv("BOSWELL_STT_MODEL", "parakeet-tdt-v3:0.6b")
         self._diar = self._asr = self._helper = None
         self._vp = {}
 
@@ -244,7 +246,9 @@ class Engine:
         return self._vp[model_id]
 
     def warm(self, voice_models=("wespeaker-resnet34-lm",)):
-        self.speech(); self.diarizer(); self.asr()
+        self.speech(); self.diarizer()
+        if not self.remote_stt_url:
+            self.asr()
         for m in voice_models:
             self.voiceprinter(m)
 
@@ -262,6 +266,35 @@ class Engine:
         return [sorted(t) for t in ordered]
 
     def transcribe(self, audio, hotwords=()):
+        if self.remote_stt_url:
+            import io
+            import httpx
+            import soundfile
+
+            wav = io.BytesIO()
+            soundfile.write(wav, audio, SR, format="WAV", subtype="PCM_16")
+            data = {"model": self.remote_stt_model, "response_format": "verbose_json",
+                    "timestamp_granularities[]": "word"}
+            if hotwords:
+                data["prompt"] = ", ".join(hotwords)
+            response = httpx.post(
+                self.remote_stt_url,
+                files={"file": ("audio.wav", wav.getvalue(), "audio/wav")},
+                data=data,
+                timeout=300,
+            )
+            response.raise_for_status()
+            result = response.json()
+            words = result.get("words") or [
+                word for segment in result.get("segments", []) for word in segment.get("words", [])
+            ]
+            if not words:
+                raise RuntimeError("remote STT response did not include word-level timestamps")
+            return [{"text": str(word.get("word", word.get("text", ""))).strip(),
+                     "start": round(float(word["start"]), 3),
+                     "end": round(float(word["end"]), 3)}
+                    for word in words if str(word.get("word", word.get("text", ""))).strip()]
+
         m = self.asr()
         self._boost(boost_phrases(hotwords))
         h = m.transcribe([audio], timestamps=True, verbose=False, batch_size=1)[0]
@@ -334,6 +367,8 @@ class Engine:
                     vp = self.voiceprint(clip, voice_model)
                 out.append({"index": i, "turns": [{"start": round(s, 3), "end": round(e, 3)} for s, e in turns],
                             "seconds": round(secs, 3), "voiceprint": vp, "snr_db": round(snr_db(audio, turns), 2)})
+        asr = (f"{self.remote_stt_model} (remote)" if self.remote_stt_url else
+               f"parakeet-tdt-0.6b-v3 (home{', ' + str(len(hotwords)) + ' hot words' if hotwords else ''})")
         return {"speech": round(speech, 3), "words": words, "speakers": out, "sounds": sounds,
-                "engine": f"parakeet-tdt-0.6b-v3 (home{', ' + str(len(hotwords)) + ' hot words' if hotwords else ''}) + pyannote-community-1 (home) + {voice_model} + ced-mini",
+                "engine": f"{asr} + pyannote-community-1 (home) + {voice_model} + ced-mini",
                 "voice_model": voice_model, "ms": int((time.time() - t0) * 1000)}

@@ -70,6 +70,19 @@ pyannote's diarization model is gated on Hugging Face: accept its terms and run
 `huggingface-cli login` once. [Tailscale](https://tailscale.com) on this computer and the
 phone lets the phone reach it from anywhere.
 
+### Optional remote speech recognition
+
+Set `BOSWELL_STT_URL` to use an OpenAI-compatible `/v1/audio/transcriptions` endpoint instead of loading Boswell's local NeMo ASR model. `BOSWELL_STT_MODEL` selects the model (default: `parakeet-tdt-v3:0.6b`). The provider must return word-level timestamps in `verbose_json`; responses without them are rejected rather than assigned guessed timings. The rest of the pipeline stays on this computer.
+
+For a local FastFlowLM slot on the same host, for example:
+
+```bash
+BOSWELL_STT_URL=http://127.0.0.1:8088/v1/audio/transcriptions
+BOSWELL_STT_MODEL=parakeet-tdt-v3:0.6b
+```
+
+Set these before `install-service` so systemd receives them; rerun `install-service` to update an existing unit. With `BOSWELL_STT_URL` unset, existing local transcription is unchanged. A configured endpoint receives Omi audio, so use only a provider you trust; loopback keeps this example on the same computer.
+
 ### HTTPS
 
 ```bash

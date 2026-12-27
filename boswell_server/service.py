@@ -8,7 +8,7 @@ from pathlib import Path
 
 UNIT = "boswell-server"
 # Settings that change where the server listens or keeps things, carried into the unit if set here.
-PASS_ON = ("BOSWELL_PORT", "BOSWELL_SERVER_DATA", "BOSWELL_SERVER_MODELS", "HF_HOME")
+PASS_ON = ("BOSWELL_PORT", "BOSWELL_SERVER_DATA", "BOSWELL_SERVER_MODELS", "BOSWELL_STT_URL", "BOSWELL_STT_MODEL", "HF_HOME")
 # The connector's (boswell_server.connector): where it listens, its public address, and the owner's time zone.
 CONNECTOR = "boswell-connector"
 CONNECTOR_PASS_ON = ("BOSWELL_SERVER_DATA", "BOSWELL_CONNECTOR_PORT", "BOSWELL_CONNECTOR_URL", "BOSWELL_CONNECTOR_REFRESH",
