@@ -69,12 +69,54 @@ def test_running_tells_a_free_port_from_a_busy_one():
     s.close()
 
 
+def test_forwarded_client_allowlist_accepts_only_one_exact_ip():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from boswell_server.cli import _app_with_client_allowlist
+
+    app = FastAPI()
+    app.add_api_route("/health", lambda: {"ok": True})
+    client = TestClient(_app_with_client_allowlist(app, "100.68.180.124,fd7a:115c:a1e0::b833:b47d"))
+    assert client.get("/health", headers={"x-forwarded-for": "100.68.180.124"}).status_code == 200
+    assert client.get("/health", headers={"x-forwarded-for": "fd7a:115c:a1e0::b833:b47d"}).status_code == 200
+    assert client.get("/health", headers={"x-forwarded-for": "192.0.2.10"}).status_code == 403
+    assert client.get("/health").status_code == 403
+
+
+def test_fetch_models_can_skip_local_asr_for_remote_stt(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    from boswell_server import cli
+
+    monkeypatch.setattr(cli, "FILES", {})
+    monkeypatch.setattr(cli, "ARCHIVES", {})
+    monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(
+        snapshot_download=lambda *a, **kw: pytest.fail("local ASR model should not be downloaded")))
+    cli.fetch_models(skip_asr=True)
+
+
+def test_server_url_can_be_set_without_host_tailscale_cli(monkeypatch):
+    from boswell_server import config
+    monkeypatch.setenv("BOSWELL_SERVER_URL", "https://boswell.example.ts.net/")
+    assert config.base_url() == "https://boswell.example.ts.net"
+
+
+def test_engine_uses_cpu_when_cuda_unavailable(monkeypatch):
+    from boswell_server import pipeline
+    monkeypatch.setattr(pipeline, "_cuda", lambda: False)
+    assert pipeline.Engine().provider == "cpu"
+
+
 def test_the_service_runs_serve_from_this_venv(monkeypatch):
     from boswell_server import service
     monkeypatch.setenv("BOSWELL_PORT", "8799")
+    monkeypatch.setenv("BOSWELL_SERVER_URL", "https://boswell.example.ts.net")
+    monkeypatch.setenv("BOSWELL_ALLOWED_CLIENT_IPS", "192.0.2.1")
     unit = service.unit_text()
     assert "/.venv/bin/boswell-server serve --host 0.0.0.0" in unit and "Restart=on-failure" in unit
     assert '"TORCHINDUCTOR_COMPILE_THREADS=1"' in unit and '"BOSWELL_PORT=8799"' in unit
+    assert '"BOSWELL_SERVER_URL=https://boswell.example.ts.net"' in unit
+    assert '"BOSWELL_ALLOWED_CLIENT_IPS=192.0.2.1"' in unit
     assert "WantedBy=default.target" in unit
 
 

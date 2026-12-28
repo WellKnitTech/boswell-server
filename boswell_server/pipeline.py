@@ -166,11 +166,11 @@ class SpeechHelper:
         return value
 
 class Engine:
-    """The models, loaded once. One recording at a time on the GPU."""
+    """The server processes audio in order using whichever GPU is available, or the CPU when no CUDA GPU is available."""
 
-    def __init__(self, asr_threads: int = 8, provider: str = "cuda"):
+    def __init__(self, asr_threads: int = 8, provider: str | None = None):
         self.lock = threading.Lock()
-        self.provider = provider   # sherpa-onnx's CUDA build runs Parakeet and CED on the GPU
+        self.provider = provider or ("cuda" if _cuda() else "cpu")   # sherpa-onnx uses CPU when CUDA isn't available
         self.asr_threads = asr_threads
         self._diar = self._asr = self._helper = None
         self._vp = {}

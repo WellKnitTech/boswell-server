@@ -42,6 +42,24 @@ uv run boswell-server            # the terminal screen: press p to pair a phone
 uv run boswell-server serve      # or headless; then `boswell-server pair` for a code
 ```
 
+The processing dependencies and application run in the image. Persistent state and model caches live in a host directory; the host only needs Podman and networking. The container uses the host network so it can reach services bound to host loopback and so the host's Tailscale Serve can forward to Boswell. Set `BOSWELL_SERVER_URL` to the address the phone should use, since the container doesn't need the host's Tailscale CLI.
+
+```bash
+podman build -t localhost/boswell-server:latest -f Containerfile .
+mkdir -p ~/.config/containers/systemd ~/.local/share/boswell-server
+cp deploy/boswell.env.example ~/.config/boswell-server.env
+# Edit BOSWELL_SERVER_URL in ~/.config/boswell-server.env.
+cp deploy/boswell.container ~/.config/containers/systemd/boswell.container
+systemctl --user daemon-reload
+systemctl --user enable --now boswell.service
+podman exec -it boswell-server hf auth login
+podman exec boswell-server hf download pyannote/speaker-diarization-community-1
+podman exec boswell-server boswell-server fetch-models --skip-asr
+systemctl --user restart boswell.service
+```
+
+The Quadlet runs rootless and stores data under `~/.local/share/boswell-server`. For remote STT, add the provider settings to the environment file when that feature is available; the container can call a host-local endpoint through its shared host network. `BOSWELL_SERVER_URL` can also be set for the non-container service.
+
 ### In the background
 
 ```bash
@@ -52,7 +70,7 @@ uv run boswell-server uninstall-service   # stops it and removes it
 `install-service` writes `~/.config/systemd/user/boswell-server.service` (this checkout's
 `.venv/bin/boswell-server serve`), enables and starts it, and turns on lingering
 (`loginctl enable-linger`) so it runs from boot without anyone logging in. `BOSWELL_PORT`,
-`BOSWELL_SERVER_DATA` and `BOSWELL_SERVER_MODELS`, if set, go into the unit. If the port is
+`BOSWELL_SERVER_URL`, `BOSWELL_SERVER_DATA` and `BOSWELL_SERVER_MODELS`, if set, go into the unit. If the port is
 already taken (say, by a server in a terminal), it's enabled but not started: stop the other one,
 then `systemctl --user start boswell-server`. Its log: `journalctl --user -u boswell-server -f`.
 `doctor` says whether it's installed and running.
