@@ -1,5 +1,5 @@
 # Install as ~/.config/containers/systemd/boswell.container (rootless Podman Quadlet).
-# Network=host lets the container call local services on the host, including FLM.
+# Network=host lets the container call services bound to the host's loopback interface.
 [Unit]
 Description=Boswell server container
 After=network-online.target

@@ -90,13 +90,14 @@ def typesafe_key(action: str | None):
           "systemctl --user restart boswell-server")
 
 
-def _app_with_client_allowlist(app, value: str):
+def _app_with_client_allowlist(app, value: str, trusted_proxy_value: str = "127.0.0.1,::1"):
     if not value.strip():
         return app
     import ipaddress
     from starlette.responses import Response
 
     allowed = {ipaddress.ip_address(item.strip()) for item in value.split(",") if item.strip()}
+    trusted_proxies = {ipaddress.ip_address(item.strip()) for item in trusted_proxy_value.split(",") if item.strip()}
 
     class AllowedForwardedClient:
         def __init__(self, inner):
@@ -104,10 +105,15 @@ def _app_with_client_allowlist(app, value: str):
 
         async def __call__(self, scope, receive, send):
             if scope["type"] == "http":
+                try:
+                    peer = ipaddress.ip_address(scope["client"][0])
+                    trusted_peer = peer in trusted_proxies
+                except (KeyError, TypeError, ValueError):
+                    trusted_peer = False
                 forwarded = [value.decode("ascii", "ignore") for key, value in scope["headers"]
                              if key.lower() == b"x-forwarded-for"]
                 try:
-                    permitted = len(forwarded) == 1 and ipaddress.ip_address(forwarded[0]) in allowed
+                    permitted = trusted_peer and len(forwarded) == 1 and ipaddress.ip_address(forwarded[0].strip()) in allowed
                 except ValueError:
                     permitted = False
                 if not permitted:
@@ -162,7 +168,11 @@ def main():
         api.echo = True
         threading.Thread(target=api.warm, daemon=True).start()
         print(f"Boswell Server on {base_url()}", flush=True)
-        app = _app_with_client_allowlist(api.app, os.getenv("BOSWELL_ALLOWED_CLIENT_IPS", ""))
+        app = _app_with_client_allowlist(
+            api.app,
+            os.getenv("BOSWELL_ALLOWED_CLIENT_IPS", ""),
+            os.getenv("BOSWELL_TRUSTED_PROXY_IPS", "127.0.0.1,::1"),
+        )
         config = uvicorn.Config(app, host=a.host, port=PORT, log_level="info")
         # An open screen asks for the status every two seconds; that's not news for the log.
         logging.getLogger("uvicorn.access").addFilter(lambda r: "/v1/local/status" not in r.getMessage())

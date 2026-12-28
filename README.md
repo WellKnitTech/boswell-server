@@ -54,11 +54,11 @@ systemctl --user daemon-reload
 systemctl --user enable --now boswell.service
 podman exec -it boswell-server hf auth login
 podman exec boswell-server hf download pyannote/speaker-diarization-community-1
-podman exec boswell-server boswell-server fetch-models --skip-asr
+podman exec boswell-server boswell-server fetch-models  # add --skip-asr only with remote STT configured
 systemctl --user restart boswell.service
 ```
 
-The Quadlet runs rootless and stores data under `~/.local/share/boswell-server`. For remote STT, add the provider settings to the environment file when that feature is available; the container can call a host-local endpoint through its shared host network. `BOSWELL_SERVER_URL` can also be set for the non-container service.
+The Quadlet runs rootless and stores data under `~/.local/share/boswell-server`. Set `BOSWELL_STT_URL` and `BOSWELL_STT_MODEL` in the environment file before starting to use remote recognition; `BOSWELL_STT_SEGMENT_FALLBACK=1` enables approximate word timing for segment-only providers. `BOSWELL_ALLOWED_CLIENT_IPS` optionally restricts proxied requests to a comma-separated IP allowlist; the client address is trusted only when the request comes from a proxy listed in `BOSWELL_TRUSTED_PROXY_IPS` (loopback by default). The container can call a host-local endpoint through its shared host network. `BOSWELL_SERVER_URL` can also be set for the non-container service.
 
 ### In the background
 
@@ -87,6 +87,20 @@ this screen only; `q` closes the screen and leaves the server running.
 pyannote's diarization model is gated on Hugging Face: accept its terms and run
 `huggingface-cli login` once. [Tailscale](https://tailscale.com) on this computer and the
 phone lets the phone reach it from anywhere.
+
+### Optional remote speech recognition
+
+Set `BOSWELL_STT_URL` to use an OpenAI-compatible `/v1/audio/transcriptions` endpoint instead of loading Boswell's local NeMo ASR model. `BOSWELL_STT_MODEL` selects the model (default: `parakeet-tdt-v3:0.6b`). By default, the provider must return word-level timestamps in `verbose_json`; responses without them are rejected. For providers that return only segment timestamps, set `BOSWELL_STT_SEGMENT_FALLBACK=1` to estimate word boundaries in proportion to each word's character count. These estimates are approximate, not forced alignment, and Boswell marks them in the engine description. The rest of the pipeline stays on this computer.
+
+For a local OpenAI-compatible speech-recognition endpoint, adjust the URL and model name for your provider:
+
+```bash
+export BOSWELL_STT_URL=http://127.0.0.1:8000/v1/audio/transcriptions
+export BOSWELL_STT_MODEL=your-model
+export BOSWELL_STT_SEGMENT_FALLBACK=1
+```
+
+Set these before `install-service` so systemd receives them; rerun `install-service` to update an existing unit. With `BOSWELL_STT_URL` unset, existing local transcription is unchanged. A configured endpoint receives Omi audio, so use only a provider you trust; loopback keeps this example on the same computer.
 
 ### HTTPS
 
@@ -169,8 +183,9 @@ matches the voiceprints against its own people.
 
 ## The connector (an AI assistant reads your lifelog)
 
-A separate, **read-only** [MCP](https://modelcontextprotocol.io) server that lets an AI assistant in
-the cloud, such as Meta's Muse, read what Boswell has recorded. Muse runs in Meta's cloud, so with the
+A separate [MCP](https://modelcontextprotocol.io) server with **read-only tools** that lets an AI assistant in
+the cloud, such as Meta's Muse, read what Boswell has recorded. Backups are mounted read-only; a separate
+writable directory holds the connector's index, OAuth state, and audit log. Muse runs in Meta's cloud, so with the
 connector on, your transcripts leave the house for Meta every time Muse asks for them. It runs as its
 own process on `127.0.0.1:8770`, apart from the phone's server, and is public only while Tailscale
 Funnel passes it on.
@@ -205,6 +220,23 @@ token** instead. Five wrong passphrases from one address lock it out for 15 minu
 anywhere in an hour lock out everyone until the hour is up. Requests are rate-limited and kept small.
 Every tool call is written to an audit log: when, from where, which tool and arguments, and how much
 came back.
+
+**Connecting Hermes Agent.** Hermes uses the client-ID metadata document at
+`https://hermesagent.com/oauth/client-metadata.json`. The connector allows that exact HTTPS host in
+its client-metadata host allowlist, fetches the document without following redirects, and verifies
+that its `client_id` matches the requested identifier. Keep this allowlist explicit; do not fetch
+arbitrary client-provided metadata URLs.
+
+Add the connector in Hermes using its URL as reachable from the Hermes runtime:
+
+```bash
+hermes mcp add boswell --url https://<connector-host>/mcp --auth oauth
+```
+
+Approve the request on Boswell's approval page with the local passphrase. For headless or
+containerized Hermes clients, the browser must be able to reach the authorization endpoint and the
+OAuth loopback callback must return to Hermes. If a secure SSH tunnel is used, constrain forwarding
+to the required loopback destinations instead of exposing the connector or callback publicly.
 
 ```bash
 uv run boswell-server connector install-service    # systemd user service boswell-connector, on 127.0.0.1:8770

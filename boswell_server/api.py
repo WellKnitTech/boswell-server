@@ -88,7 +88,9 @@ def health():
     import torch
     return {"name": "Boswell Server", "version": __version__,
             "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
-            "voice_models": list(VOICE_MODELS), "asr": "parakeet-tdt-0.6b-v3", "diarization": "pyannote-community-1",
+            "voice_models": list(VOICE_MODELS),
+            "asr": f"{engine.remote_stt_model} (remote)" if engine.remote_stt_url else "parakeet-tdt-0.6b-v3",
+            "diarization": "pyannote-community-1",
             "backup": 2,   # 2: incremental backups (POST /v1/backup/start)
             "media": 1 if media_key() else 0}   # 1: POST /v1/media/judge answers (a TypeSafe key is set)
 

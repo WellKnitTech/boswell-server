@@ -172,6 +172,10 @@ class Engine:
         self.lock = threading.Lock()
         self.provider = provider or ("cuda" if _cuda() else "cpu")   # sherpa-onnx uses CPU when CUDA isn't available
         self.asr_threads = asr_threads
+        self.remote_stt_url = os.getenv("BOSWELL_STT_URL")
+        self.remote_stt_model = os.getenv("BOSWELL_STT_MODEL", "parakeet-tdt-v3:0.6b")
+        self.remote_stt_segment_fallback = os.getenv("BOSWELL_STT_SEGMENT_FALLBACK", "").lower() in {"1", "true", "yes"}
+        self.remote_stt_timing_mode = "word"
         self._diar = self._asr = self._helper = None
         self._vp = {}
 
@@ -244,7 +248,9 @@ class Engine:
         return self._vp[model_id]
 
     def warm(self, voice_models=("wespeaker-resnet34-lm",)):
-        self.speech(); self.diarizer(); self.asr()
+        self.speech(); self.diarizer()
+        if not self.remote_stt_url:
+            self.asr()
         for m in voice_models:
             self.voiceprinter(m)
 
@@ -262,6 +268,67 @@ class Engine:
         return [sorted(t) for t in ordered]
 
     def transcribe(self, audio, hotwords=()):
+        if self.remote_stt_url:
+            import io
+            import httpx
+            import soundfile
+
+            wav = io.BytesIO()
+            soundfile.write(wav, audio, SR, format="WAV", subtype="PCM_16")
+            data = {"model": self.remote_stt_model, "response_format": "verbose_json",
+                    "timestamp_granularities[]": "word"}
+            if hotwords:
+                data["prompt"] = ", ".join(boost_phrases(hotwords)[:MAX_HOTWORDS])
+            response = httpx.post(
+                self.remote_stt_url,
+                files={"file": ("audio.wav", wav.getvalue(), "audio/wav")},
+                data=data,
+                timeout=300,
+            )
+            response.raise_for_status()
+            result = response.json()
+            words = result.get("words") or [
+                word for segment in result.get("segments", []) for word in segment.get("words", [])
+            ]
+            self.remote_stt_timing_mode = "word"
+            if not words and self.remote_stt_segment_fallback:
+                words = []
+                for segment in result.get("segments", []):
+                    tokens = str(segment.get("text", "")).split()
+                    if not tokens:
+                        continue
+                    try:
+                        start, end = float(segment["start"]), float(segment["end"])
+                    except (KeyError, TypeError, ValueError):
+                        continue
+                    if not np.isfinite(start) or not np.isfinite(end) or start < 0 or end < start or end > len(audio) / SR:
+                        continue
+                    total = sum(len(token) for token in tokens)
+                    used, cursor = 0, start
+                    for i, token in enumerate(tokens):
+                        used += len(token)
+                        nxt = end if i == len(tokens) - 1 else start + (end - start) * used / total
+                        words.append({"word": token, "start": cursor, "end": nxt})
+                        cursor = nxt
+                if words:
+                    self.remote_stt_timing_mode = "segment-estimated"
+            if not words:
+                raise RuntimeError("remote STT response did not include word-level timestamps")
+            output = []
+            duration = len(audio) / SR
+            for word in words:
+                text = str(word.get("word", word.get("text", ""))).strip()
+                if not text:
+                    continue
+                try:
+                    start, end = float(word["start"]), float(word["end"])
+                except (KeyError, TypeError, ValueError) as exc:
+                    raise RuntimeError("remote STT response contains an invalid word timestamp") from exc
+                if not np.isfinite(start) or not np.isfinite(end) or start < 0 or end < start or end > duration:
+                    raise RuntimeError("remote STT response contains an invalid word timestamp")
+                output.append({"text": text, "start": round(start, 3), "end": round(end, 3)})
+            return output
+
         m = self.asr()
         self._boost(boost_phrases(hotwords))
         h = m.transcribe([audio], timestamps=True, verbose=False, batch_size=1)[0]
@@ -334,6 +401,8 @@ class Engine:
                     vp = self.voiceprint(clip, voice_model)
                 out.append({"index": i, "turns": [{"start": round(s, 3), "end": round(e, 3)} for s, e in turns],
                             "seconds": round(secs, 3), "voiceprint": vp, "snr_db": round(snr_db(audio, turns), 2)})
+        asr = (f"{self.remote_stt_model} (remote{', segment timing estimated' if self.remote_stt_timing_mode == 'segment-estimated' else ''})" if self.remote_stt_url else
+               f"parakeet-tdt-0.6b-v3 (home{', ' + str(len(hotwords)) + ' hot words' if hotwords else ''})")
         return {"speech": round(speech, 3), "words": words, "speakers": out, "sounds": sounds,
-                "engine": f"parakeet-tdt-0.6b-v3 (home{', ' + str(len(hotwords)) + ' hot words' if hotwords else ''}) + pyannote-community-1 (home) + {voice_model} + ced-mini",
+                "engine": f"{asr} + pyannote-community-1 (home) + {voice_model} + ced-mini",
                 "voice_model": voice_model, "ms": int((time.time() - t0) * 1000)}
