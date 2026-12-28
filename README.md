@@ -130,7 +130,27 @@ OpenRouter. Measured beside the speech models on a 24 GB RTX 4090:
 
 Settings: `BOSWELL_LLM_MODEL` (default `gemma4:e4b`), `BOSWELL_LLM_THINK` (`none`),
 `BOSWELL_LLM_KEEP_ALIVE` (how long the model stays loaded after an answer, `10m`),
-`BOSWELL_OLLAMA` (`http://127.0.0.1:11434`).
+`BOSWELL_OLLAMA` (`http://127.0.0.1:11434`). `BOSWELL_LLM_MODEL` can be any exact model name already installed in Ollama. Changing it does not download a model; tool-call support, output quality, memory use and speed vary by model.
+
+For a foreground server, set the model on the command:
+
+```bash
+BOSWELL_LLM_MODEL='your-installed-ollama-model' uv run boswell-server serve
+```
+
+For the native systemd user service, use the same prefix with `install-service` instead of `serve`:
+
+```bash
+BOSWELL_LLM_MODEL='your-installed-ollama-model' uv run boswell-server install-service
+```
+
+If that service was already running, restart it to apply the new setting:
+
+```bash
+systemctl --user restart boswell-server.service
+```
+
+For the container deployment, put `BOSWELL_LLM_MODEL=your-installed-ollama-model` in `~/.config/boswell-server.env` and restart `boswell.service`. Leave the variable unset to keep the default model.
 
 ### Spotting TV, video and radio
 
