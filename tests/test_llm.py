@@ -67,3 +67,46 @@ def test_installed_models_reads_ollama_names(llm, monkeypatch):
 
     monkeypatch.setattr(llm.httpx, "get", lambda *args, **kwargs: Response())
     assert llm.installed_models() == ["model-a:latest", "model-b:latest"]
+
+
+def test_concurrent_model_updates_keep_runtime_and_persisted_setting_in_sync(llm, monkeypatch):
+    from threading import Event, Thread
+
+    from boswell_server import settings
+
+    first_saved = Event()
+    release_first = Event()
+    second_started = Event()
+    second_done = Event()
+    save = settings.save_model_override
+
+    def delayed_save(name):
+        save(name)
+        if name == "first-model":
+            first_saved.set()
+            assert release_first.wait(5)
+
+    def update_second():
+        second_started.set()
+        llm.set_dashboard_model("second-model")
+        second_done.set()
+
+    monkeypatch.setattr(settings, "save_model_override", delayed_save)
+    second = None
+    first = Thread(target=llm.set_dashboard_model, args=("first-model",))
+    first.start()
+    try:
+        assert first_saved.wait(5)
+        second = Thread(target=update_second)
+        second.start()
+        assert second_started.wait(5)
+        assert not second_done.wait(1), "second update interleaved with the first"
+    finally:
+        release_first.set()
+        first.join(5)
+        if second is not None:
+            second.join(5)
+
+    assert not first.is_alive()
+    assert second is not None and not second.is_alive()
+    assert settings.model_override() == llm.MODEL == "second-model"

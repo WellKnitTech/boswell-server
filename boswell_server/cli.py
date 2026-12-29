@@ -173,7 +173,7 @@ def main():
             os.getenv("BOSWELL_ALLOWED_CLIENT_IPS", ""),
             os.getenv("BOSWELL_TRUSTED_PROXY_IPS", "127.0.0.1,::1"),
         )
-        config = uvicorn.Config(app, host=a.host, port=PORT, log_level="info")
+        config = api.uvicorn_config(app, host=a.host, port=PORT, log_level="info")
         # An open screen asks for the status every two seconds; that's not news for the log.
         logging.getLogger("uvicorn.access").addFilter(lambda r: "/v1/local/status" not in r.getMessage())
         uvicorn.Server(config).run()

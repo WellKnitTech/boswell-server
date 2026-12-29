@@ -78,6 +78,13 @@ from .media import router as media_router, key as media_key  # noqa: E402  (is a
 app.include_router(media_router)
 
 
+def uvicorn_config(application, *, host: str, port: int, log_level: str):
+    """Keep Uvicorn from rewriting the socket peer before our proxy-aware checks run."""
+    import uvicorn
+
+    return uvicorn.Config(application, host=host, port=port, log_level=log_level, proxy_headers=False)
+
+
 def _key(authorization: str | None) -> dict:
     token = authorization[7:] if authorization and authorization.startswith("Bearer ") else None
     phone = auth.check(token)
@@ -179,9 +186,10 @@ def admin_settings(request: Request):
     except Exception:
         models = []
         available = False
+    model, source = llm.model_selection()
     return {
-        "llm_model": llm.MODEL,
-        "source": llm.model_source(),
+        "llm_model": model,
+        "source": source,
         "editable": not bool(os.environ.get("BOSWELL_LLM_MODEL")),
         "models": models,
         "ollama_available": available,
@@ -199,7 +207,8 @@ def update_admin_settings(request: Request, body: dict = Body(...)):
     name = body["llm_model"]
     if name is None:
         llm.clear_dashboard_model()
-        return {"llm_model": llm.MODEL, "source": llm.model_source()}
+        model, source = llm.model_selection()
+        return {"llm_model": model, "source": source}
     if not isinstance(name, str) or not name:
         raise HTTPException(400, "llm_model must be an installed model name or null")
     try:
@@ -209,7 +218,8 @@ def update_admin_settings(request: Request, body: dict = Body(...)):
     if name not in installed:
         raise HTTPException(400, "choose a model already installed in Ollama")
     llm.set_dashboard_model(name)
-    return {"llm_model": llm.MODEL, "source": llm.model_source()}
+    model, source = llm.model_selection()
+    return {"llm_model": model, "source": source}
 
 
 @app.get("/admin", include_in_schema=False)

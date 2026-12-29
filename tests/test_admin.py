@@ -117,6 +117,31 @@ def test_admin_page_contains_same_origin_status_and_model_controls(admin_client)
     assert "innerHTML" not in page
 
 
+def test_admin_allows_tailnet_identity_through_server_uvicorn_config(admin_client):
+    from boswell_server import api
+
+    config = api.uvicorn_config(api.app, host="127.0.0.1", port=0, log_level="critical")
+    config.load()
+    client = TestClient(config.loaded_app, base_url="https://server.example.test", client=("127.0.0.1", 50004))
+    headers = {
+        "Tailscale-User-Login": "operator@example.test",
+        "X-Forwarded-For": "100.64.0.25",
+        "X-Forwarded-Proto": "https",
+    }
+    assert client.get("/admin/api/status", headers=headers).status_code == 200
+
+
+def test_admin_allows_lan_proxy_through_server_uvicorn_config(admin_client, monkeypatch):
+    from boswell_server import api
+
+    monkeypatch.setenv("BOSWELL_TRUSTED_PROXY_IPS", "127.0.0.1")
+    config = api.uvicorn_config(api.app, host="127.0.0.1", port=0, log_level="critical")
+    config.load()
+    client = TestClient(config.loaded_app, base_url="https://server.example.test", client=("127.0.0.1", 50005))
+    headers = {"X-Forwarded-For": "198.51.100.17", "X-Forwarded-Proto": "https"}
+    assert client.get("/admin/api/status", headers=headers).status_code == 200
+
+
 def test_readme_documents_console_access_modes_and_model_precedence():
     from pathlib import Path
 

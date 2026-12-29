@@ -30,6 +30,7 @@ Ollama's context window is its own setting (OLLAMA_CONTEXT_LENGTH; 32k here): th
 assistant's tool list alone is ~2,900 tokens, so keep it at 16k or more.
 """
 import os
+import threading
 import time
 
 import httpx
@@ -39,14 +40,24 @@ from . import auth, settings
 
 OLLAMA = os.environ.get("BOSWELL_OLLAMA", "http://127.0.0.1:11434").rstrip("/")
 DEFAULT_MODEL = "gemma4:e4b"
+_model_lock = threading.Lock()
 
 
-def model_source() -> str:
+def _model_source() -> str:
     if os.environ.get("BOSWELL_LLM_MODEL"):
         return "environment"
     if settings.model_override():
         return "dashboard"
     return "default"
+
+
+def model_selection() -> tuple[str, str]:
+    with _model_lock:
+        return MODEL, _model_source()
+
+
+def model_source() -> str:
+    return model_selection()[1]
 
 
 def _configured_model() -> str:
@@ -99,16 +110,18 @@ def installed_models() -> list[str]:
 
 def set_dashboard_model(name: str) -> None:
     global MODEL
-    if os.environ.get("BOSWELL_LLM_MODEL"):
-        raise RuntimeError("BOSWELL_LLM_MODEL is set by the deployment environment")
-    settings.save_model_override(name)
-    MODEL = name
+    with _model_lock:
+        if os.environ.get("BOSWELL_LLM_MODEL"):
+            raise RuntimeError("BOSWELL_LLM_MODEL is set by the deployment environment")
+        settings.save_model_override(name)
+        MODEL = name
 
 
 def clear_dashboard_model() -> None:
     global MODEL
-    settings.clear_model_override()
-    MODEL = os.environ.get("BOSWELL_LLM_MODEL") or DEFAULT_MODEL
+    with _model_lock:
+        settings.clear_model_override()
+        MODEL = os.environ.get("BOSWELL_LLM_MODEL") or DEFAULT_MODEL
 
 
 def request_for_ollama(body: dict, model: str | None = None) -> dict:
@@ -133,16 +146,17 @@ async def _keep_for(client: httpx.AsyncClient, model: str):
 @router.get("/v1/llm")
 async def llm_status():
     """Whether the local model can answer: Ollama up and the model installed (and whether it's loaded now)."""
+    model, _ = model_selection()
     try:
         async with httpx.AsyncClient(timeout=5.0) as c:
             tags = (await c.get(f"{OLLAMA}/api/tags")).json()
             ps = (await c.get(f"{OLLAMA}/api/ps")).json()
     except Exception:
-        return {"available": False, "model": MODEL, "reason": "Ollama isn't running on this computer"}
-    if not _installed(MODEL, tags):
-        return {"available": False, "model": MODEL, "reason": f"{MODEL} isn't installed: run  ollama pull {MODEL}"}
-    loaded = next((m for m in ps.get("models", []) if m.get("name") == MODEL or m.get("model") == MODEL), None)
-    return {"available": True, "model": MODEL, "loaded": loaded is not None,
+        return {"available": False, "model": model, "reason": "Ollama isn't running on this computer"}
+    if not _installed(model, tags):
+        return {"available": False, "model": model, "reason": f"{model} isn't installed: run  ollama pull {model}"}
+    loaded = next((m for m in ps.get("models", []) if m.get("name") == model or m.get("model") == model), None)
+    return {"available": True, "model": model, "loaded": loaded is not None,
             "vram_gb": round(loaded.get("size_vram", 0) / 1e9, 1) if loaded else None,
             "think": THINK, "keep_alive": KEEP_ALIVE}
 
