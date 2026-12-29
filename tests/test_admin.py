@@ -102,3 +102,16 @@ def test_admin_page_is_available_locally_and_to_allowed_tailnet_user(admin_clien
     assert b"Boswell Server" in page.content
     assert remote.get("/admin").status_code == 403
     assert tailnet.get("/admin", headers={"Tailscale-User-Login": "operator@example.test"}).status_code == 200
+
+
+def test_admin_page_contains_same_origin_status_and_model_controls(admin_client):
+    _, client, *_ = admin_client
+    page = client.get("/admin").text
+    assert 'id="home-ai-model"' in page
+    assert 'id="recent-jobs"' in page
+    assert 'id="event-log"' in page
+    assert "/admin/api/status" in page
+    assert "/admin/api/settings" in page
+    assert "setInterval(refresh, 5000)" in page
+    assert "modelDirty" in page
+    assert "innerHTML" not in page

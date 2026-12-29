@@ -3,7 +3,202 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Boswell Server</title>
+  <meta name="color-scheme" content="dark">
+  <title>Boswell Server · Operator Console</title>
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #101b2a; color: #e7edf1; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-width: 320px; }
+    header, main { width: min(100% - 2rem, 1040px); margin-inline: auto; }
+    header { padding: 2rem 0 1rem; border-bottom: 1px solid #314154; }
+    .eyebrow, small, .muted { color: #aab8c4; }
+    .eyebrow { letter-spacing: .12em; font-size: .75rem; text-transform: uppercase; }
+    h1 { margin: .35rem 0; font-size: clamp(1.8rem, 4vw, 2.7rem); }
+    h2 { margin: 0 0 1rem; font-size: 1.05rem; }
+    main { padding: 1rem 0 2.5rem; display: grid; gap: 1rem; }
+    section { background: #17283a; border: 1px solid #314154; border-radius: .7rem; padding: 1rem; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: .8rem; }
+    .metric { padding: .8rem; border-left: 3px solid #3b9c9a; background: #122132; min-width: 0; }
+    .metric strong { display: block; margin-top: .35rem; overflow-wrap: anywhere; }
+    .accent { color: #e5a45d; }
+    form { display: flex; flex-wrap: wrap; gap: .6rem; align-items: end; }
+    label { display: grid; gap: .35rem; flex: 1 1 260px; }
+    select, button { min-height: 2.6rem; border: 1px solid #6c8195; border-radius: .35rem; padding: .5rem .7rem; font: inherit; color: inherit; background: #101b2a; }
+    button { cursor: pointer; background: #245c63; border-color: #3b9c9a; }
+    button.secondary { background: transparent; border-color: #6c8195; }
+    button:disabled, select:disabled { opacity: .55; cursor: not-allowed; }
+    :focus-visible { outline: 3px solid #e5a45d; outline-offset: 2px; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+    th, td { text-align: left; padding: .55rem .45rem; border-bottom: 1px solid #314154; }
+    th { color: #aab8c4; font-weight: 600; }
+    #event-log { margin: 0; max-height: 18rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: .82rem/1.5 ui-monospace, monospace; }
+    @media (max-width: 540px) { header, main { width: min(100% - 1rem, 1040px); } section { padding: .8rem; } }
+  </style>
 </head>
-<body><main><h1>Boswell Server</h1></main></body>
+<body>
+  <header>
+    <p class="eyebrow">Private operator console</p>
+    <h1>Boswell Server</h1>
+    <p class="muted">Status, recent work, and the server-side Home AI model.</p>
+  </header>
+  <main>
+    <section aria-labelledby="service-heading">
+      <h2 id="service-heading">Server</h2>
+      <div class="grid">
+        <div class="metric"><small>Readiness</small><strong id="ready" aria-live="polite">Loading…</strong></div>
+        <div class="metric"><small>Version</small><strong id="version">—</strong></div>
+        <div class="metric"><small>GPU</small><strong id="gpu">—</strong></div>
+        <div class="metric"><small>Home AI</small><strong id="ai-status">Loading…</strong></div>
+      </div>
+    </section>
+    <section aria-labelledby="model-heading">
+      <h2 id="model-heading">Home AI model</h2>
+      <p class="muted">Choose an Ollama model already installed on this server. This does not download models.</p>
+      <form id="model-form">
+        <label for="home-ai-model">Installed model
+          <select id="home-ai-model" name="llm_model" disabled></select>
+        </label>
+        <button id="save-model" type="submit" disabled>Save model</button>
+        <button id="reset-model" class="secondary" type="button" disabled>Use deployment default</button>
+      </form>
+      <p id="model-note" class="muted" aria-live="polite">Loading settings…</p>
+    </section>
+    <section aria-labelledby="jobs-heading">
+      <h2 id="jobs-heading">Recent analysis</h2>
+      <div class="table-wrap">
+        <table>
+          <caption class="muted">Latest 20 records held in memory by the server</caption>
+          <thead><tr><th scope="col">Time</th><th scope="col">Device</th><th scope="col">Recording</th><th scope="col">Audio</th><th scope="col">Time taken</th><th scope="col">Words</th><th scope="col">Speakers</th></tr></thead>
+          <tbody id="recent-jobs"><tr><td colspan="7">Loading…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+    <section aria-labelledby="events-heading">
+      <h2 id="events-heading">Recent events</h2>
+      <pre id="event-log" aria-live="polite">Loading…</pre>
+    </section>
+    <p id="refresh-state" class="muted" aria-live="polite">Refreshing every five seconds.</p>
+  </main>
+  <script>
+    const byId = (id) => document.getElementById(id);
+    let refreshing = false;
+    let modelDirty = false;
+
+    async function getJson(path, options = {}) {
+      const response = await fetch(path, { cache: "no-store", ...options });
+      let data = {};
+      try { data = await response.json(); } catch (_) {}
+      if (!response.ok) throw new Error(data.detail || `HTTP ${response.status}`);
+      return data;
+    }
+
+    function setText(id, value) {
+      byId(id).textContent = value == null || value === "" ? "—" : String(value);
+    }
+
+    function renderJobs(jobs) {
+      const body = byId("recent-jobs");
+      body.replaceChildren();
+      for (const job of [...(jobs || [])].slice(-20).reverse()) {
+        const row = document.createElement("tr");
+        const values = [new Date(job.at * 1000).toLocaleTimeString(), job.phone, job.clip || "—", `${job.seconds} s`, `${job.ms} ms`, job.words, job.speakers];
+        for (const value of values) {
+          const cell = document.createElement("td");
+          cell.textContent = String(value ?? "—");
+          row.append(cell);
+        }
+        body.append(row);
+      }
+      if (!body.childElementCount) {
+        const row = document.createElement("tr");
+        const cell = document.createElement("td");
+        cell.colSpan = 7;
+        cell.textContent = "No analysis records yet.";
+        row.append(cell);
+        body.append(row);
+      }
+    }
+
+    function renderSettings(settings) {
+      const select = byId("home-ai-model");
+      const requested = select.value;
+      select.replaceChildren();
+      const names = [...new Set([settings.llm_model, ...(settings.models || [])].filter(Boolean))];
+      for (const name of names) {
+        const option = document.createElement("option");
+        option.value = name;
+        option.textContent = name;
+        select.append(option);
+      }
+      select.value = modelDirty && names.includes(requested) ? requested : settings.llm_model;
+      const editable = Boolean(settings.editable);
+      select.disabled = !editable || !settings.ollama_available || !(settings.models || []).length;
+      byId("save-model").disabled = select.disabled;
+      byId("reset-model").disabled = !editable;
+      byId("model-note").textContent = settings.source === "environment"
+        ? "Controlled by the deployment environment; edit the service environment to change it."
+        : settings.ollama_available
+          ? `Source: ${settings.source}. New chat requests use the selected model immediately.`
+          : "Ollama is unavailable. Monitoring still works, but model choices cannot be checked.";
+    }
+
+    async function refresh() {
+      if (refreshing) return;
+      refreshing = true;
+      try {
+        const results = await Promise.allSettled([
+          getJson("/admin/api/status"),
+          getJson("/admin/api/settings")
+        ]);
+        const server = results[0];
+        if (server.status === "fulfilled") {
+          setText("ready", server.value.ready);
+          setText("version", server.value.version);
+          setText("gpu", server.value.gpu);
+          renderJobs(server.value.recent);
+          byId("event-log").textContent = (server.value.log || []).slice(-30)
+            .map(([at, message]) => `${new Date(at * 1000).toLocaleTimeString()} ${message}`).join("\n") || "No events yet.";
+        } else {
+          setText("ready", `Status unavailable: ${server.reason.message}`);
+        }
+        const ai = server.status === "fulfilled" ? server.value.llm : null;
+        setText("ai-status", ai
+          ? (ai.available ? `${ai.model}${ai.loaded ? " · loaded" : " · not loaded"}` : ai.reason)
+          : "Status unavailable");
+        const settings = results[1];
+        if (settings.status === "fulfilled") renderSettings(settings.value);
+        else setText("model-note", `Settings unavailable: ${settings.reason.message}`);
+        setText("refresh-state", `Last checked ${new Date().toLocaleTimeString()} · refreshes every five seconds`);
+      } finally {
+        refreshing = false;
+      }
+    }
+
+    async function saveModel(value) {
+      setText("model-note", "Saving…");
+      try {
+        await getJson("/admin/api/settings", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ llm_model: value })
+        });
+        modelDirty = false;
+        await refresh();
+        setText("model-note", "Model setting saved.");
+      } catch (error) {
+        setText("model-note", `Not saved: ${error.message}`);
+      }
+    }
+
+    byId("home-ai-model").addEventListener("change", () => { modelDirty = true; });
+    byId("model-form").addEventListener("submit", (event) => {
+      event.preventDefault();
+      saveModel(byId("home-ai-model").value);
+    });
+    byId("reset-model").addEventListener("click", () => saveModel(null));
+    refresh();
+    setInterval(refresh, 5000);
+  </script>
+</body>
 </html>
