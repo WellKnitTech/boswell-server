@@ -236,6 +236,8 @@ def test_the_service_runs_serve_from_this_venv(monkeypatch):
     monkeypatch.setenv("BOSWELL_STT_MODEL", "test-model")
     monkeypatch.setenv("BOSWELL_STT_SEGMENT_FALLBACK", "1")
     monkeypatch.setenv("BOSWELL_LLM_MODEL", "qwen3.6:27b")
+    monkeypatch.setenv("BOSWELL_ADMIN_TAILSCALE_USERS", "operator@example.test")
+    monkeypatch.setenv("BOSWELL_ADMIN_LAN_CIDRS", "198.51.100.17/32")
     unit = service.unit_text()
     assert "/.venv/bin/boswell-server serve --host 0.0.0.0" in unit and "Restart=on-failure" in unit
     assert '"TORCHINDUCTOR_COMPILE_THREADS=1"' in unit and '"BOSWELL_PORT=8799"' in unit
@@ -246,6 +248,8 @@ def test_the_service_runs_serve_from_this_venv(monkeypatch):
     assert '"BOSWELL_STT_MODEL=test-model"' in unit
     assert '"BOSWELL_STT_SEGMENT_FALLBACK=1"' in unit
     assert '"BOSWELL_LLM_MODEL=qwen3.6:27b"' in unit
+    assert '"BOSWELL_ADMIN_TAILSCALE_USERS=operator@example.test"' in unit
+    assert '"BOSWELL_ADMIN_LAN_CIDRS=198.51.100.17/32"' in unit
 
     assert "WantedBy=default.target" in unit
 

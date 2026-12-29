@@ -12,14 +12,16 @@
   GET  /v1/local/status            this computer only: what the terminal screen shows
 """
 import collections
+import os
 import re
 import time
+from urllib.parse import urlsplit
 
 from fastapi import Body, FastAPI, Header, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, StreamingResponse
 
-from . import __version__, auth, backups as store, config
+from . import admin_access, __version__, auth, backups as store, config, llm
 from .audio import decode
 from .config import VOICE_MODELS
 from .pipeline import Engine
@@ -117,8 +119,96 @@ def local_status(request: Request):
     Recordings' names and phones' names are private, so nothing proxied or remote gets them."""
     if not from_this_computer(request):
         raise HTTPException(403, "only from this computer")
+    return _local_status_payload()
+
+
+def _local_status_payload() -> dict:
     return {"name": "Boswell Server", "version": __version__, "ready": state["ready"], "gpu": gpu(),
             "recent": list(recent), "log": list(log)}
+
+
+def _require_admin(request: Request) -> None:
+    if from_this_computer(request) or admin_access.remote_request_allowed(request):
+        return
+    raise HTTPException(403, "admin access is not allowed from this client")
+
+
+@app.middleware("http")
+async def admin_no_store(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path == "/admin" or request.url.path.startswith("/admin/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+def _check_admin_origin(request: Request) -> None:
+    origin = request.headers.get("origin")
+    if not origin:
+        if from_this_computer(request):
+            return
+        raise HTTPException(403, "Origin header required for remote admin changes")
+    hosts = request.headers.getlist("host")
+    if len(hosts) != 1:
+        raise HTTPException(403, "same-origin request required")
+    try:
+        parsed = urlsplit(origin)
+    except ValueError:
+        raise HTTPException(403, "same-origin request required")
+    if (parsed.netloc != hosts[0] or parsed.path or parsed.query or parsed.fragment
+            or parsed.scheme not in {"http", "https"}):
+        raise HTTPException(403, "same-origin request required")
+    if not from_this_computer(request) and parsed.scheme != "https":
+        raise HTTPException(403, "same-origin request required")
+
+
+@app.get("/admin/api/status")
+async def admin_status(request: Request):
+    _require_admin(request)
+    response = _local_status_payload()
+    response["llm"] = await llm.llm_status()
+    return response
+
+
+@app.get("/admin/api/settings")
+def admin_settings(request: Request):
+    _require_admin(request)
+    try:
+        models = llm.installed_models()
+        available = True
+    except Exception:
+        models = []
+        available = False
+    return {
+        "llm_model": llm.MODEL,
+        "source": llm.model_source(),
+        "editable": not bool(os.environ.get("BOSWELL_LLM_MODEL")),
+        "models": models,
+        "ollama_available": available,
+    }
+
+
+@app.put("/admin/api/settings")
+def update_admin_settings(request: Request, body: dict = Body(...)):
+    _require_admin(request)
+    _check_admin_origin(request)
+    if set(body) != {"llm_model"}:
+        raise HTTPException(400, "expected only llm_model")
+    if os.environ.get("BOSWELL_LLM_MODEL"):
+        raise HTTPException(409, "the model is set by the deployment environment")
+    name = body["llm_model"]
+    if name is None:
+        llm.clear_dashboard_model()
+        return {"llm_model": llm.MODEL, "source": llm.model_source()}
+    if not isinstance(name, str) or not name:
+        raise HTTPException(400, "llm_model must be an installed model name or null")
+    try:
+        installed = llm.installed_models()
+    except Exception:
+        raise HTTPException(503, "Ollama is unavailable; no setting was changed")
+    if name not in installed:
+        raise HTTPException(400, "choose a model already installed in Ollama")
+    llm.set_dashboard_model(name)
+    return {"llm_model": llm.MODEL, "source": llm.model_source()}
 
 
 @app.post("/v1/pair")
