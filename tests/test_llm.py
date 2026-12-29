@@ -35,3 +35,35 @@ def test_only_paired_phones_may_ask(llm):
     assert c.post("/v1/chat/completions", json=body, headers={"Authorization": "Bearer nope"}).status_code == 401
     token = llm.auth.pair(llm.auth.new_code(), "Pixel")
     assert c.post("/v1/chat/completions", content=b"nope", headers={"Authorization": f"Bearer {token}"}).status_code == 400
+
+
+def test_dashboard_model_is_used_only_when_environment_does_not_override(llm, monkeypatch):
+    from boswell_server import settings
+
+    monkeypatch.delenv("BOSWELL_LLM_MODEL", raising=False)
+    settings.save_model_override("dashboard-model:latest")
+    reloaded = importlib.reload(llm)
+    assert reloaded.MODEL == "dashboard-model:latest"
+    assert reloaded.model_source() == "dashboard"
+
+    monkeypatch.setenv("BOSWELL_LLM_MODEL", "environment-model:latest")
+    reloaded = importlib.reload(reloaded)
+    assert reloaded.MODEL == "environment-model:latest"
+    assert reloaded.model_source() == "environment"
+
+
+def test_request_for_ollama_uses_the_model_snapshot(llm):
+    out = llm.request_for_ollama({"messages": []}, model="request-model:latest")
+    assert out["model"] == "request-model:latest"
+
+
+def test_installed_models_reads_ollama_names(llm, monkeypatch):
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"models": [{"name": "model-b:latest"}, {"model": "model-a:latest"}]}
+
+    monkeypatch.setattr(llm.httpx, "get", lambda *args, **kwargs: Response())
+    assert llm.installed_models() == ["model-a:latest", "model-b:latest"]
