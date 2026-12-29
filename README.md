@@ -152,6 +152,30 @@ systemctl --user restart boswell-server.service
 
 For the container deployment, put `BOSWELL_LLM_MODEL=your-installed-ollama-model` in `~/.config/boswell-server.env` and restart `boswell.service`. Leave the variable unset to keep the default model.
 
+## Web console
+
+The private operator console is served at `/admin`; local access is `http://127.0.0.1:8765/admin`. It shows server readiness, GPU status, Home AI status, the 20 newest in-memory analysis records, and the 30 newest event lines. It refreshes every five seconds. Device and recording labels may appear in those records, so treat every remote console route as administrative access.
+
+The console changes only the server-wide Home AI model. It lists models already installed in Ollama and does not download models. A non-empty `BOSWELL_LLM_MODEL` environment value remains authoritative and makes the selector read-only. Otherwise, the console stores its model override in `BOSWELL_SERVER_DATA/webui-settings.json` with owner-only permissions; the choice applies to new chat requests. “Use deployment default” clears the console override.
+
+### Tailscale access
+
+You can add `/admin` to an existing Tailscale Serve HTTPS entry point. First inspect `tailscale serve status --json`; preserve the current connector and all other handlers. Do not enable Tailscale Funnel. Set `BOSWELL_ADMIN_TAILSCALE_USERS` to a comma-separated list of exact Tailscale login identities allowed to use the console. An empty or unset value disables tailnet console access. Requests are accepted only when the app sees the local Serve proxy and an allowlisted `Tailscale-User-Login` identity.
+
+After confirming the installed Tailscale CLI supports adding this path without replacing the existing Serve configuration, adapt this template using the existing HTTPS listener port and Boswell port:
+
+```bash
+tailscale serve --https="$SERVE_HTTPS_PORT" --set-path=/admin "http://127.0.0.1:${BOSWELL_PORT:-8765}"
+```
+
+Then inspect `tailscale serve status --json` again and verify both the connector and `/admin` handlers remain present. Check the page as an allowlisted user and confirm an unallowlisted user receives HTTP 403. The existing optional `BOSWELL_ALLOWED_CLIENT_IPS` filter still applies to proxied requests.
+
+### Optional LAN access
+
+LAN console access is off unless `BOSWELL_ADMIN_LAN_CIDRS` contains one or more client CIDRs. Use an operator-managed LAN-facing **HTTPS reverse proxy** that forwards only `/admin` to the server’s existing loopback listener, overwrites `X-Forwarded-For` with exactly one client IP, sets `X-Forwarded-Proto: https`, preserves the browser’s `Host` header, and **strips all incoming `Tailscale-User-*` headers**. This last step prevents a LAN client from impersonating an allowlisted Tailscale user when the proxy connects over loopback. Add only the proxy’s immediate peer IP to `BOSWELL_TRUSTED_PROXY_IPS`; allow only intended client addresses in `BOSWELL_ADMIN_LAN_CIDRS` (prefer a single-client `/32` or `/128`). The app rejects requests unless the proxy, HTTPS, and client-CIDR checks all pass. The existing optional `BOSWELL_ALLOWED_CLIENT_IPS` filter may further restrict these clients.
+
+Do not expose the backend directly on the LAN, add a firewall rule, or enable LAN access without that trusted HTTPS proxy. If no suitable proxy is already configured, leave `BOSWELL_ADMIN_LAN_CIDRS` empty; LAN access stays disabled. For a native systemd service, set the two admin variables in the environment before running `install-service` (rerun it to update an existing unit). For the container, set them in the environment file and restart the service.
+
 ### Spotting TV, video and radio
 
 The phone can ask here whether a voice nobody has named is someone in the room or a device

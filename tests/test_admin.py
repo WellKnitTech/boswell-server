@@ -115,3 +115,17 @@ def test_admin_page_contains_same_origin_status_and_model_controls(admin_client)
     assert "setInterval(refresh, 5000)" in page
     assert "modelDirty" in page
     assert "innerHTML" not in page
+
+
+def test_readme_documents_console_access_modes_and_model_precedence():
+    from pathlib import Path
+
+    text = (Path(__file__).parents[1] / "README.md").read_text(encoding="utf-8")
+    assert "http://127.0.0.1:8765/admin" in text
+    assert "BOSWELL_ADMIN_TAILSCALE_USERS" in text
+    assert "BOSWELL_ADMIN_LAN_CIDRS" in text
+    assert "HTTPS reverse proxy" in text
+    assert "strips all incoming `Tailscale-User-*` headers" in text
+    assert "Tailscale Funnel" in text
+    assert "BOSWELL_LLM_MODEL" in text
+    assert "does not download" in text
