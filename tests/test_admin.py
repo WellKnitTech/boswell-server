@@ -91,3 +91,14 @@ def test_remote_model_change_requires_https_same_origin(admin_client):
     assert tailnet.put("/admin/api/settings", json=payload, headers=allowed).status_code == 403
     allowed["Origin"] = "https://server.example.test"
     assert tailnet.put("/admin/api/settings", json=payload, headers=allowed).status_code == 200
+
+
+def test_admin_page_is_available_locally_and_to_allowed_tailnet_user(admin_client):
+    _, local, remote, tailnet, *_ = admin_client
+
+    page = local.get("/admin")
+    assert page.status_code == 200
+    assert page.headers["content-type"].startswith("text/html")
+    assert b"Boswell Server" in page.content
+    assert remote.get("/admin").status_code == 403
+    assert tailnet.get("/admin", headers={"Tailscale-User-Login": "operator@example.test"}).status_code == 200

@@ -15,6 +15,7 @@ import collections
 import os
 import re
 import time
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import Body, FastAPI, Header, HTTPException, Request
@@ -209,6 +210,13 @@ def update_admin_settings(request: Request, body: dict = Body(...)):
         raise HTTPException(400, "choose a model already installed in Ollama")
     llm.set_dashboard_model(name)
     return {"llm_model": llm.MODEL, "source": llm.model_source()}
+
+
+@app.get("/admin", include_in_schema=False)
+def admin_page(request: Request):
+    _require_admin(request)
+    page = Path(__file__).with_name("static") / "admin.html"
+    return FileResponse(page, media_type="text/html", headers={"Cache-Control": "no-store"})
 
 
 @app.post("/v1/pair")
