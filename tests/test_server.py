@@ -202,6 +202,19 @@ def test_forwarded_client_allowlist_requires_a_trusted_proxy():
     assert remote_proxy.get("/health", headers={"x-forwarded-for": "192.0.2.1"}).status_code == 200
 
 
+def test_forwarded_client_allowlist_keeps_direct_loopback_access():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from boswell_server.cli import _app_with_client_allowlist
+
+    app = FastAPI()
+    app.add_api_route("/health", lambda: {"ok": True})
+    guarded = _app_with_client_allowlist(app, "192.0.2.1")
+
+    assert TestClient(guarded, client=("127.0.0.1", 50000)).get("/health").status_code == 200
+    assert TestClient(guarded, client=("::1", 50001)).get("/health").status_code == 200
+
+
 def test_fetch_models_can_skip_local_asr_for_remote_stt(monkeypatch):
     import sys
     from types import SimpleNamespace
@@ -235,7 +248,8 @@ def test_the_service_runs_serve_from_this_venv(monkeypatch):
     monkeypatch.setenv("BOSWELL_STT_URL", "https://stt.example.test/v1/audio/transcriptions")
     monkeypatch.setenv("BOSWELL_STT_MODEL", "test-model")
     monkeypatch.setenv("BOSWELL_STT_SEGMENT_FALLBACK", "1")
-    monkeypatch.setenv("BOSWELL_LLM_MODEL", "qwen3.6:27b")
+    monkeypatch.setenv("BOSWELL_LLM_MODEL", "test-ollama-model:latest")
+    monkeypatch.setenv("BOSWELL_LLM_ALLOWED_PRIVATE_HOSTS", "provider.example,provider.lan")
     monkeypatch.setenv("BOSWELL_ADMIN_TAILSCALE_USERS", "operator@example.test")
     monkeypatch.setenv("BOSWELL_ADMIN_LAN_CIDRS", "198.51.100.17/32")
     unit = service.unit_text()
@@ -247,7 +261,8 @@ def test_the_service_runs_serve_from_this_venv(monkeypatch):
     assert '"BOSWELL_STT_URL=https://stt.example.test/v1/audio/transcriptions"' in unit
     assert '"BOSWELL_STT_MODEL=test-model"' in unit
     assert '"BOSWELL_STT_SEGMENT_FALLBACK=1"' in unit
-    assert '"BOSWELL_LLM_MODEL=qwen3.6:27b"' in unit
+    assert '"BOSWELL_LLM_MODEL=test-ollama-model:latest"' in unit
+    assert '"BOSWELL_LLM_ALLOWED_PRIVATE_HOSTS=provider.example,provider.lan"' in unit
     assert '"BOSWELL_ADMIN_TAILSCALE_USERS=operator@example.test"' in unit
     assert '"BOSWELL_ADMIN_LAN_CIDRS=198.51.100.17/32"' in unit
 

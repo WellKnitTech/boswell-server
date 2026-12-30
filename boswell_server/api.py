@@ -72,7 +72,7 @@ def gpu() -> str:
 
 
 app = FastAPI(title="Boswell Server", version=__version__)
-from .llm import router as llm_router  # noqa: E402  (AI on this computer: Ollama behind /v1/chat/completions)
+from .llm import router as llm_router  # noqa: E402  (local or OpenAI-compatible Home AI proxy)
 app.include_router(llm_router)
 from .media import router as media_router, key as media_key  # noqa: E402  (is a voice a TV? TypeSafe's Jev)
 app.include_router(media_router)
@@ -177,49 +177,127 @@ async def admin_status(request: Request):
     return response
 
 
+def _admin_settings_payload() -> dict:
+    selected = llm.provider_selection()
+    return {
+        "provider": selected["provider"],
+        "base_url": selected["base_url"] if selected["provider"] == "openai-compatible" else "",
+        "model": selected["model"],
+        "source": selected["source"],
+        "editable": not bool(os.environ.get("BOSWELL_LLM_MODEL")),
+        "api_key_configured": bool(selected.get("api_key")),
+    }
+
+
 @app.get("/admin/api/settings")
 def admin_settings(request: Request):
     _require_admin(request)
+    return _admin_settings_payload()
+
+
+@app.get("/admin/api/models")
+def admin_models(request: Request):
+    _require_admin(request)
     try:
-        models = llm.installed_models()
-        available = True
+        return {"models": llm.available_models()}
     except Exception:
-        models = []
-        available = False
-    model, source = llm.model_selection()
-    return {
-        "llm_model": model,
-        "source": source,
-        "editable": not bool(os.environ.get("BOSWELL_LLM_MODEL")),
-        "models": models,
-        "ollama_available": available,
-    }
+        raise HTTPException(502, "model list unavailable; enter the provider's model ID manually")
+
+
+@app.post("/admin/api/models")
+def admin_models_for_provider(request: Request, body: dict = Body(...)):
+    _require_admin(request)
+    _check_admin_origin(request)
+    allowed = {"provider", "base_url", "api_key"}
+    if "provider" not in body or set(body) - allowed:
+        raise HTTPException(400, "expected provider, optional base URL and API key")
+    base_url = body.get("base_url", "")
+    api_key = body.get("api_key")
+    if not isinstance(base_url, str) or (api_key is not None and not isinstance(api_key, str)):
+        raise HTTPException(400, "invalid provider URL or API key")
+    try:
+        selected = llm._validated_provider_config({
+            "provider": body["provider"], "base_url": base_url, "api_key": api_key,
+        }, require_model=False)
+    except ValueError as error:
+        raise HTTPException(400, str(error))
+    current = llm.provider_selection()
+    if not selected["api_key"] and current["provider"] == selected["provider"] and current["base_url"] == selected["base_url"]:
+        selected["api_key"] = current.get("api_key")
+    try:
+        return {"models": llm.available_models(selected)}
+    except ValueError as error:
+        raise HTTPException(400, str(error))
+    except Exception:
+        raise HTTPException(502, "model list unavailable; enter the provider's model ID manually")
 
 
 @app.put("/admin/api/settings")
 def update_admin_settings(request: Request, body: dict = Body(...)):
     _require_admin(request)
     _check_admin_origin(request)
-    if set(body) != {"llm_model"}:
-        raise HTTPException(400, "expected only llm_model")
-    if os.environ.get("BOSWELL_LLM_MODEL"):
-        raise HTTPException(409, "the model is set by the deployment environment")
-    name = body["llm_model"]
-    if name is None:
-        llm.clear_dashboard_model()
+    if set(body) == {"llm_model"}:
+        if os.environ.get("BOSWELL_LLM_MODEL"):
+            raise HTTPException(409, "the model is set by the deployment environment")
+        name = body["llm_model"]
+        if name is None:
+            llm.clear_dashboard_model()
+            model, source = llm.model_selection()
+            return {"llm_model": model, "source": source}
+        if not isinstance(name, str) or not name:
+            raise HTTPException(400, "llm_model must be an installed model name or null")
+        try:
+            installed = llm.installed_models()
+        except Exception:
+            raise HTTPException(503, "Ollama is unavailable; no setting was changed")
+        if name not in installed:
+            raise HTTPException(400, "choose a model already installed in Ollama")
+        llm.set_dashboard_model(name)
         model, source = llm.model_selection()
         return {"llm_model": model, "source": source}
-    if not isinstance(name, str) or not name:
-        raise HTTPException(400, "llm_model must be an installed model name or null")
+
+    allowed = {"provider", "base_url", "model", "api_key", "clear_api_key"}
+    if not {"provider", "model"} <= set(body) or set(body) - allowed:
+        raise HTTPException(400, "expected provider, model, optional base_url and API key controls")
+    if os.environ.get("BOSWELL_LLM_MODEL"):
+        raise HTTPException(409, "the model is set by the deployment environment")
+    provider = body["provider"]
+    base_url = body.get("base_url") or ""
+    api_key = body.get("api_key")
+    clear_key = body.get("clear_api_key", False)
+    if not isinstance(clear_key, bool) or (api_key is not None and not isinstance(api_key, str)):
+        raise HTTPException(400, "invalid API key setting")
+    if clear_key and api_key:
+        raise HTTPException(400, "provide a new API key or clear the saved key, not both")
     try:
-        installed = llm.installed_models()
-    except Exception:
-        raise HTTPException(503, "Ollama is unavailable; no setting was changed")
-    if name not in installed:
-        raise HTTPException(400, "choose a model already installed in Ollama")
-    llm.set_dashboard_model(name)
-    model, source = llm.model_selection()
-    return {"llm_model": model, "source": source}
+        selected = llm._validated_provider_config({
+            "provider": provider, "base_url": base_url, "model": body["model"], "api_key": api_key,
+        })
+    except ValueError as error:
+        raise HTTPException(400, str(error))
+    provider = selected["provider"]
+    base_url = selected["base_url"]
+    current = llm.provider_selection()
+    if selected["api_key"]:
+        selected_key = api_key
+    elif clear_key:
+        selected_key = None
+    elif current["provider"] == provider and current["base_url"] == base_url:
+        selected_key = current.get("api_key")
+    else:
+        selected_key = None
+    try:
+        llm.set_dashboard_config({
+            "provider": provider,
+            "base_url": base_url,
+            "model": body["model"],
+            "api_key": selected_key,
+        })
+    except RuntimeError as error:
+        raise HTTPException(409, str(error))
+    except ValueError as error:
+        raise HTTPException(400, str(error))
+    return _admin_settings_payload()
 
 
 @app.get("/admin", include_in_schema=False)

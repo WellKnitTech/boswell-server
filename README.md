@@ -115,22 +115,13 @@ moves to it by itself.
 
 ### AI on this computer
 
-The phone's assistant (questions, titles and summaries, briefs, the listening watcher) can run
-here instead of on OpenRouter: Device → Assistant → Where the AI runs → Home server. The server
-passes those requests to [Ollama](https://ollama.com) (`POST /v1/chat/completions`, the same
-format OpenRouter speaks), free, and nothing leaves the house. Web searches still go to
-OpenRouter. Measured beside the speech models on a 24 GB RTX 4090:
+The phone's assistant (questions, titles and summaries, briefs, the listening watcher) can use the Home server instead of OpenRouter: Device → Assistant → Where the AI runs → Home server. By default, the server sends requests to local [Ollama](https://ollama.com), using the same OpenAI-style chat-completions format the phone already speaks. The web console can also select any provider that implements OpenAI-compatible `/v1/chat/completions`; its existing Home server selection does not change.
 
-| Model | On the GPU | Per tool call | Right tool calls | Titles as JSON |
-|---|---|---|---|---|
-| **gemma4:e4b**, thinking off (default) | all, about 5 GB | 0.2–2 s | 15/15 | 6/6 |
-| gemma4:e4b, thinking on | all | 1–4 s | 14/15 | 0/6 (thinking used up the answer) |
-| gpt-oss:20b | 24% | 4–12 s | 10/10 | 4/4 |
-| qwen3.6:27b | 28% | 24–98 s | 3/3 | |
+For Ollama, the console can list models already installed on that server. For an OpenAI-compatible provider, enter its API base URL (for example, `https://provider.example/v1`) and optional API key, then **Load model IDs** before saving; this queries the draft provider settings without changing the saved configuration. If a provider does not expose `/models`, enter its exact model ID manually. No model is downloaded by the console. The provider must support the chat-completions and tool-call format used by the phone.
 
-Settings: `BOSWELL_LLM_MODEL` (default `gemma4:e4b`), `BOSWELL_LLM_THINK` (`none`),
-`BOSWELL_LLM_KEEP_ALIVE` (how long the model stays loaded after an answer, `10m`),
-`BOSWELL_OLLAMA` (`http://127.0.0.1:11434`). `BOSWELL_LLM_MODEL` can be any exact model name already installed in Ollama. Changing it does not download a model; tool-call support, output quality, memory use and speed vary by model.
+The API key is stored in the owner's server-data settings file with owner-only permissions. It is not sent back to the browser or written to logs. An empty key input keeps the existing key only when the provider and base URL are unchanged; changing provider/URL clears the old key unless a new one is entered. Use HTTPS for non-loopback provider URLs; plain HTTP is allowed only for loopback. By default, remote providers must resolve only to globally routable addresses. To use a self-hosted provider on a private network, set `BOSWELL_LLM_ALLOWED_PRIVATE_HOSTS` to a comma-separated list of exact trusted hostnames or IPs in the server environment; the server pins each request to the resolved address to prevent DNS rebinding. Keep that allowlist narrow. A remote provider receives the phone's assistant prompts, conversation context, and tool definitions, so that data leaves the server. Web searches still use OpenRouter's own integration.
+
+The default remains local Ollama (`gemma4:e4b`). `BOSWELL_LLM_MODEL` remains an environment-controlled Ollama model and makes the console read-only. If it is unset, the console's provider choice applies immediately to new chat requests. Tool-call support, output quality, memory use, speed and provider costs vary.
 
 For a foreground server, set the model on the command:
 
@@ -150,13 +141,13 @@ If that service was already running, restart it to apply the new setting:
 systemctl --user restart boswell-server.service
 ```
 
-For the container deployment, put `BOSWELL_LLM_MODEL=your-installed-ollama-model` in `~/.config/boswell-server.env` and restart `boswell.service`. Leave the variable unset to keep the default model.
+For the container deployment, put `BOSWELL_LLM_MODEL=your-installed-ollama-model` in `~/.config/boswell-server.env` and restart `boswell.service`. Leave the variable unset to keep the default or permit console-managed provider settings.
 
 ## Web console
 
 The private operator console is served at `/admin`; local access is `http://127.0.0.1:8765/admin`. It shows server readiness, GPU status, Home AI status, the 20 newest in-memory analysis records, and the 30 newest event lines. It refreshes every five seconds. Device and recording labels may appear in those records, so treat every remote console route as administrative access.
 
-The console changes only the server-wide Home AI model. It lists models already installed in Ollama and does not download models. A non-empty `BOSWELL_LLM_MODEL` environment value remains authoritative and makes the selector read-only. Otherwise, the console stores its model override in `BOSWELL_SERVER_DATA/webui-settings.json` with owner-only permissions; the choice applies to new chat requests. “Use deployment default” clears the console override.
+The console changes only the server-side Home AI provider. Ollama model IDs come from its installed-model catalog; OpenAI-compatible providers can supply IDs through `/models`, with manual entry available when that endpoint is unsupported. The API key is optional, stored only in `BOSWELL_SERVER_DATA/webui-settings.json` with owner-only permissions, and never returned to the browser. A non-empty `BOSWELL_LLM_MODEL` environment value remains authoritative for Ollama and makes the console read-only. “Use deployment default” clears the console-managed provider and key.
 
 ### Tailscale access
 

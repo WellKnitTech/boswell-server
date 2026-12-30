@@ -107,15 +107,16 @@ def _app_with_client_allowlist(app, value: str, trusted_proxy_value: str = "127.
             if scope["type"] == "http":
                 try:
                     peer = ipaddress.ip_address(scope["client"][0])
-                    trusted_peer = peer in trusted_proxies
                 except (KeyError, TypeError, ValueError):
-                    trusted_peer = False
+                    peer = None
                 forwarded = [value.decode("ascii", "ignore") for key, value in scope["headers"]
                              if key.lower() == b"x-forwarded-for"]
-                try:
-                    permitted = trusted_peer and len(forwarded) == 1 and ipaddress.ip_address(forwarded[0].strip()) in allowed
-                except ValueError:
-                    permitted = False
+                permitted = peer is not None and peer.is_loopback and not forwarded
+                if not permitted:
+                    try:
+                        permitted = peer in trusted_proxies and len(forwarded) == 1 and ipaddress.ip_address(forwarded[0].strip()) in allowed
+                    except (AttributeError, ValueError):
+                        permitted = False
                 if not permitted:
                     return await Response(status_code=403)(scope, receive, send)
             await self.inner(scope, receive, send)
