@@ -148,6 +148,48 @@ def test_remote_stt_can_estimate_word_times_from_segments_when_enabled(monkeypat
     assert engine.remote_stt_timing_mode == "segment-estimated"
 
 
+def test_remote_stt_can_estimate_word_times_from_text_when_segments_have_no_timing(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    import numpy as np
+    from boswell_server.pipeline import Engine
+
+    monkeypatch.setenv("BOSWELL_STT_URL", "https://stt.example.test/v1/audio/transcriptions")
+    monkeypatch.setenv("BOSWELL_STT_SEGMENT_FALLBACK", "1")
+    monkeypatch.setitem(sys.modules, "httpx", SimpleNamespace(post=lambda *a, **kw: SimpleNamespace(
+        raise_for_status=lambda: None, json=lambda: {
+            "text": "Ordinary test phrase.", "segments": [{"text": "Ordinary test phrase."}]
+        })))
+    monkeypatch.setitem(sys.modules, "soundfile", SimpleNamespace(
+        write=lambda file, audio, samplerate, format, subtype: file.write(b"wav")))
+
+    engine = Engine()
+    words = engine.transcribe(np.zeros(4 * 16_000, dtype=np.float32))
+
+    assert [word["text"] for word in words] == ["Ordinary", "test", "phrase."]
+    assert words[0]["start"] == 0
+    assert words[0]["end"] == pytest.approx(round(4 * 8 / 19, 3))
+    assert words[1]["end"] == pytest.approx(round(4 * 12 / 19, 3))
+    assert words[-1]["end"] == 4
+    assert engine.remote_stt_timing_mode == "clip-estimated"
+
+
+def test_remote_stt_returns_no_words_for_empty_transcript(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    import numpy as np
+    from boswell_server.pipeline import Engine
+
+    monkeypatch.setenv("BOSWELL_STT_URL", "https://stt.example.test/v1/audio/transcriptions")
+    monkeypatch.setenv("BOSWELL_STT_SEGMENT_FALLBACK", "1")
+    monkeypatch.setitem(sys.modules, "httpx", SimpleNamespace(post=lambda *a, **kw: SimpleNamespace(
+        raise_for_status=lambda: None, json=lambda: {"text": "", "segments": []})))
+    monkeypatch.setitem(sys.modules, "soundfile", SimpleNamespace(
+        write=lambda file, audio, samplerate, format, subtype: file.write(b"wav")))
+
+    assert Engine().transcribe(np.zeros(4 * 16_000, dtype=np.float32)) == []
+
+
 def test_local_status_is_for_this_computer_only():
     from fastapi.testclient import TestClient
     from boswell_server import api
