@@ -312,7 +312,27 @@ class Engine:
                         cursor = nxt
                 if words:
                     self.remote_stt_timing_mode = "segment-estimated"
+                else:
+                    text = result.get("text") or " ".join(
+                        str(segment.get("text", "")) for segment in result.get("segments", [])
+                    )
+                    tokens = str(text).split()
+                    if tokens and len(audio):
+                        duration = len(audio) / SR
+                        total = sum(len(token) for token in tokens)
+                        used, cursor = 0, 0.0
+                        for i, token in enumerate(tokens):
+                            used += len(token)
+                            nxt = duration if i == len(tokens) - 1 else duration * used / total
+                            words.append({"word": token, "start": cursor, "end": nxt})
+                            cursor = nxt
+                        self.remote_stt_timing_mode = "clip-estimated"
             if not words:
+                transcript = str(result.get("text") or "").strip() or " ".join(
+                    str(segment.get("text", "")).strip() for segment in result.get("segments", [])
+                ).strip()
+                if not transcript:
+                    return []
                 raise RuntimeError("remote STT response did not include word-level timestamps")
             output = []
             duration = len(audio) / SR
@@ -401,7 +421,8 @@ class Engine:
                     vp = self.voiceprint(clip, voice_model)
                 out.append({"index": i, "turns": [{"start": round(s, 3), "end": round(e, 3)} for s, e in turns],
                             "seconds": round(secs, 3), "voiceprint": vp, "snr_db": round(snr_db(audio, turns), 2)})
-        asr = (f"{self.remote_stt_model} (remote{', segment timing estimated' if self.remote_stt_timing_mode == 'segment-estimated' else ''})" if self.remote_stt_url else
+        timing = {"segment-estimated": ", segment timing estimated", "clip-estimated": ", clip timing estimated"}.get(self.remote_stt_timing_mode, "")
+        asr = (f"{self.remote_stt_model} (remote{timing})" if self.remote_stt_url else
                f"parakeet-tdt-0.6b-v3 (home{', ' + str(len(hotwords)) + ' hot words' if hotwords else ''})")
         return {"speech": round(speech, 3), "words": words, "speakers": out, "sounds": sounds,
                 "engine": f"{asr} + pyannote-community-1 (home) + {voice_model} + ced-mini",
